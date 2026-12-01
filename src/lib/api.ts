@@ -1650,6 +1650,48 @@ export const api = {
     return data as TrackingSession;
   },
 
+  /**
+   * One segment of the day's audio recording (START to END). Idempotent on
+   * `clientId`, so a retry after a lost response is safe. A failed upload
+   * throws with `status` set, so the queue can tell "try later" from "never".
+   */
+  addSessionRecording: async (
+    sessionId: string,
+    seg: {
+      uri: string;
+      clientId: string;
+      seq: number;
+      startedAt: string;
+      endedAt: string | null;
+      seconds: number;
+      endReason: string;
+    }
+  ) => {
+    const ext = (seg.uri.split('.').pop() || 'aac').split('?')[0].toLowerCase();
+    const form = new FormData();
+    form.append('audio', {
+      uri: seg.uri,
+      name: `session-${seg.seq}.${ext}`,
+      type: ext === 'm4a' ? 'audio/mp4' : 'audio/aac',
+    } as any);
+    form.append('clientId', seg.clientId);
+    form.append('seq', String(seg.seq));
+    form.append('startedAt', seg.startedAt);
+    if (seg.endedAt) form.append('endedAt', seg.endedAt);
+    form.append('seconds', String(seg.seconds || 0));
+    form.append('endReason', seg.endReason);
+    const res = await fetch(`${BASE_URL}/api/tracking/${sessionId}/recordings`, {
+      method: 'POST',
+      body: form,
+      headers: authHeaders(),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw Object.assign(new Error((data as any)?.message || 'Could not upload the recording'), { status: res.status });
+    }
+    return data as { _id: string };
+  },
+
   /** The session still running for this user, if any — null when none is. */
   /**
    * Step out of the working day, with a reason. The session stays open — the

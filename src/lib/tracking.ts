@@ -4,6 +4,7 @@ import * as TaskManager from 'expo-task-manager';
 
 import { api, GeoPoint, TrackingPause, TrackPoint } from './api';
 import { currentFix } from './location-fix';
+import { ensureSessionAudio, startSessionAudio, stopSessionAudio, tickSessionAudio } from './session-audio';
 
 export const TRACKING_TASK = 'oneroot-location-tracking';
 
@@ -145,6 +146,9 @@ TaskManager.defineTask(TRACKING_TASK, async ({ data, error }) => {
   const buffered = await readBuffer();
   await writeBuffer([...buffered, ...fresh]);
   await flushBuffer();
+  // The day's audio: a new segment when this one is long enough, and upload
+  // what is queued. This task is what keeps running with the phone locked.
+  await tickSessionAudio();
 });
 
 /**
@@ -220,6 +224,10 @@ export async function startTracking(
   await endLocationUpdates();
   await beginLocationUpdates();
 
+  // The whole day is recorded, START to END. A declined microphone does not
+  // block the day (START is attendance); the day simply has no recording.
+  await startSessionAudio(session._id);
+
   return session;
 }
 
@@ -243,6 +251,8 @@ export async function pauseTracking(
 
   await endLocationUpdates();
   await AsyncStorage.setItem(PAUSED_KEY, '1');
+  // A pause is the agent's own time: nothing is recorded during it.
+  await stopSessionAudio('pause');
   return res;
 }
 
@@ -254,6 +264,7 @@ export async function resumePausedTracking() {
   const res = await api.resumeTracking(sessionId);
   await AsyncStorage.removeItem(PAUSED_KEY);
   await beginLocationUpdates();
+  await startSessionAudio(sessionId);
   return res;
 }
 
@@ -272,6 +283,8 @@ export async function stopTracking(photo?: { uri: string; name: string; type: st
   // Unconditionally, and before anything can fail: whatever else happens, the
   // phone must stop recording. Already stopped if the day was paused.
   await endLocationUpdates();
+  // The audio too; its last segment is queued and uploads on its own.
+  await stopSessionAudio('end');
 
   if (!sessionId) return { session: null, pending: false };
   // Where they ended. Best effort and quick: a GPS that can't answer must not
@@ -309,6 +322,7 @@ export async function resumeTracking(userId: string) {
     await AsyncStorage.multiRemove([SESSION_KEY, PAUSED_KEY]);
     const running = await Location.hasStartedLocationUpdatesAsync(TRACKING_TASK).catch(() => false);
     if (running) await Location.stopLocationUpdatesAsync(TRACKING_TASK).catch(() => {});
+    await stopSessionAudio('end');
     return null;
   }
 
@@ -319,10 +333,13 @@ export async function resumeTracking(userId: string) {
     // not quietly start recording again — only the RESUME button does that.
     await AsyncStorage.setItem(PAUSED_KEY, '1');
     await endLocationUpdates();
+    await stopSessionAudio('pause');
   } else {
     await AsyncStorage.removeItem(PAUSED_KEY);
     const bg = await Location.getBackgroundPermissionsAsync().catch(() => null);
     if (bg?.status === 'granted') await beginLocationUpdates().catch(() => {});
+    // An open day keeps recording - e.g. after the app was killed.
+    await startSessionAudio(session._id);
   }
 
   await flushBuffer();
@@ -338,6 +355,7 @@ export async function resumeTracking(userId: string) {
 export async function detachTracking() {
   await flushBuffer().catch(() => null);
   await endLocationUpdates();
+  await stopSessionAudio('interrupted');
   await AsyncStorage.multiRemove([SESSION_KEY, PAUSED_KEY, BUFFER_KEY]).catch(() => {});
 }
 
@@ -365,4 +383,5 @@ export async function ensureTrackingRunning(restart = false) {
   if (restart) await endLocationUpdates();
   await beginLocationUpdates();
   await flushBuffer();
+  await ensureSessionAudio();
 }

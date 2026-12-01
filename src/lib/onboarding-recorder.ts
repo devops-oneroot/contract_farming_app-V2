@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api } from './api';
+import { audioModeKeepingSession } from './session-audio';
 
 /**
  * Speech, in a format a browser can actually play.
@@ -64,7 +65,7 @@ export function useOnboardingRecorder() {
       setPermitted(granted.granted);
       if (!granted.granted) return;
 
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await setAudioModeAsync(audioModeKeepingSession({ allowsRecording: true, playsInSilentMode: true }));
       await recorder.prepareToRecordAsync();
       recorder.record();
       started.current = true;

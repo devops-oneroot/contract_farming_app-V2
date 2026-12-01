@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions, type FlashMode } from 'expo-camera';
+import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from '@/components/safe-area-view';
 
 import { ThemedText } from '@/components/themed-text';
@@ -16,6 +17,10 @@ import { ThemedText } from '@/components/themed-text';
  * and end), and a picture chosen from the roll proves nothing.
  * (The one exception, payment proof after a sale, offers the gallery itself -
  * a UPI screenshot only exists there. See components/payment-proof.tsx.)
+ *
+ * `allowGallery` opts a screen in to a gallery button beside the shutter - used
+ * by the sale (give-product), where the photo may have been taken earlier.
+ * Leave it off wherever the photo must be taken there and then.
  */
 /**
  * The flash, cycled Off -> On -> Auto from the camera's top bar. Kept between
@@ -33,9 +38,12 @@ let lastFlash: FlashMode = 'off';
 export function CameraCapture({
   onCapture,
   onClose,
+  allowGallery = false,
 }: {
   onCapture: (uri: string) => void;
   onClose: () => void;
+  /** Show a "choose from gallery" button. Off by default: camera only. */
+  allowGallery?: boolean;
 }) {
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
@@ -65,6 +73,21 @@ export function CameraCapture({
     }
   };
 
+  // Android's system photo picker needs no storage permission. Backing out of
+  // it leaves the camera open, so the agent can still take a photo instead.
+  const pickFromGallery = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.7 });
+      if (!res.canceled && res.assets[0]?.uri) onCapture(res.assets[0].uri);
+    } catch {
+      Alert.alert('Could not open the gallery', 'Please try again, or take a photo instead.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // Permission still loading
   if (!permission) {
     return (
@@ -82,6 +105,11 @@ export function CameraCapture({
         <Pressable onPress={requestPermission} style={styles.grantBtn}>
           <ThemedText type="smallBold">Grant permission</ThemedText>
         </Pressable>
+        {allowGallery && (
+          <Pressable onPress={pickFromGallery} disabled={busy} style={styles.textBtn}>
+            <ThemedText style={styles.whiteText}>Choose from gallery</ThemedText>
+          </Pressable>
+        )}
         <Pressable onPress={onClose} style={styles.textBtn}>
           <ThemedText style={styles.whiteText}>Cancel</ThemedText>
         </Pressable>
@@ -109,9 +137,25 @@ export function CameraCapture({
           </Pressable>
         </View>
         <View style={styles.bottomBar}>
+          {/* Equal side slots keep the shutter dead centre with or without the gallery button. */}
+          <View style={styles.sideSlot}>
+            {allowGallery && (
+              <Pressable
+                onPress={pickFromGallery}
+                disabled={busy}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Choose from gallery"
+                style={({ pressed }) => [styles.galleryBtn, pressed && { opacity: 0.8 }]}>
+                <Ionicons name="images-outline" size={24} color="#fff" />
+                <ThemedText style={styles.galleryText}>Gallery</ThemedText>
+              </Pressable>
+            )}
+          </View>
           <Pressable onPress={snap} disabled={busy} accessibilityLabel="Take photo" style={styles.shutterOuter}>
             {busy ? <ActivityIndicator color="#000" /> : <View style={styles.shutterInner} />}
           </Pressable>
+          <View style={styles.sideSlot} />
         </View>
       </SafeAreaView>
     </View>
@@ -155,8 +199,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  /** The shutter alone, dead centre. */
-  bottomBar: { alignItems: 'center', paddingBottom: 32 },
+  /** The shutter dead centre, the optional gallery button to its left. */
+  bottomBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingBottom: 32 },
+  sideSlot: { flex: 1, alignItems: 'center' },
+  galleryBtn: {
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  galleryText: { color: '#fff', fontSize: 11, fontWeight: '700' },
   shutterOuter: {
     width: 74,
     height: 74,

@@ -348,7 +348,7 @@ export default function TrackingScreen() {
                 <ThemedText type="small" themeColor="textSecondary" style={{ textAlign: 'center' }}>
                   {usedToday
                     ? 'You have already tracked today. START can be pressed only once a day - come back tomorrow.'
-                    : 'Start when you set off. Your route keeps recording with the phone locked.'}
+                    : 'Start when you set off. Your route and audio are recorded from START to END, even with the phone locked.'}
                 </ThemedText>
               )}
 
@@ -436,7 +436,7 @@ export default function TrackingScreen() {
                 themeColor="textSecondary"
                 style={{ fontSize: 11, textAlign: 'center' }}>
                 {paused
-                  ? 'Your route is not being recorded. Tap RESUME when you are back.'
+                  ? 'Your route and audio are not being recorded. Tap RESUME when you are back.'
                   : tracking
                     ? 'A photo is taken when you end.'
                     : 'A photo is taken when you start.'}

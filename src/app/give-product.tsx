@@ -790,7 +790,7 @@ export default function GiveProductScreen() {
         <Pressable onPress={() => setCameraFor(productId)} style={[styles.photoBtn, { borderColor: GREEN }]}>
           <Ionicons name="camera-outline" size={22} color={GREEN} />
           <ThemedText type="small" style={{ color: GREEN, fontWeight: '700' }}>
-            Take before photo
+            Add before photo
           </ThemedText>
         </Pressable>
       )}
@@ -1808,7 +1808,7 @@ export default function GiveProductScreen() {
         </KeyboardAvoidingView>
       </SafeAreaView>
 
-      {cameraFor && <CameraCapture onCapture={handleCapture} onClose={() => setCameraFor(null)} />}
+      {cameraFor && <CameraCapture allowGallery onCapture={handleCapture} onClose={() => setCameraFor(null)} />}
 
       {/* The company UPI QR, for the buyer to scan and pay. */}
       <Modal visible={qrOpen} transparent animationType="fade" onRequestClose={() => setQrOpen(false)}>

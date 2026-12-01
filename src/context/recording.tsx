@@ -1,4 +1,5 @@
 import { AudioModule, setAudioModeAsync, useAudioRecorder, type AudioRecorder } from 'expo-audio';
+import { audioModeKeepingSession } from '@/lib/session-audio';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useAuth } from '@/context/auth';
@@ -96,7 +97,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     live.current = false;
     await recorder.stop();
     // Back to playback through the speaker, not the earpiece.
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+    await setAudioModeAsync(audioModeKeepingSession({ allowsRecording: false, playsInSilentMode: true })).catch(() => {});
     if (!recorder.uri) throw new Error('Nothing was recorded');
     setUri(recorder.uri);
     setSeconds(secs);
@@ -132,7 +133,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       if (!live.current) return;
       if (s.isFinished) {
         live.current = false;
-        setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+        setAudioModeAsync(audioModeKeepingSession({ allowsRecording: false, playsInSilentMode: true })).catch(() => {});
         const url = s.url ?? recorder.uri;
         if (!url) {
           reset();

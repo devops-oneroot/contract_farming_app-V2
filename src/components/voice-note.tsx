@@ -14,6 +14,7 @@ import { ThemedText } from '@/components/themed-text';
 import { Brand, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { SPEECH_PRESET } from '@/lib/onboarding-recorder';
+import { audioModeKeepingSession } from '@/lib/session-audio';
 
 export type VoiceNote = { uri: string; seconds: number };
 
@@ -103,7 +104,7 @@ export function VoiceNoteRecorder({
         );
         return;
       }
-      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await setAudioModeAsync(audioModeKeepingSession({ allowsRecording: true, playsInSilentMode: true }));
       await recorder.prepareToRecordAsync();
       recorder.record();
       started.current = true;
@@ -125,7 +126,7 @@ export function VoiceNoteRecorder({
       Alert.alert('Could not record', 'The recording could not be saved. Please try again.');
     }
     // Recording mode routes playback to the earpiece on iOS; leave it for review.
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+    await setAudioModeAsync(audioModeKeepingSession({ allowsRecording: false, playsInSilentMode: true })).catch(() => {});
   };
 
   // A note that runs on is stopped and kept, not lost.
