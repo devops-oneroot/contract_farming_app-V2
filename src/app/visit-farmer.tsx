@@ -31,7 +31,8 @@ import { useAuth } from '@/context/auth';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
 import { useTheme } from '@/hooks/use-theme';
-import { api, GeoPoint, User, VisitSource, visitSourceLabel } from '@/lib/api';
+import { api, GeoPoint, User, VisitSource, visitSourceLabel, type Enquiry } from '@/lib/api';
+import { blankEnquiry, EnquiryFields, enquiryChanged, enquiryMissing } from '@/components/enquiry-fields';
 
 const GREEN = Brand.primary;
 
@@ -121,6 +122,8 @@ export default function VisitFarmerScreen() {
   const scrollRef = useRef<ScrollView>(null);
   const keyboardHeight = useKeyboardHeight();
   const [notesFocused, setNotesFocused] = useState(false);
+  /** Where the remarks label sits in the scroll content, measured on layout. */
+  const notesY = useRef(0);
 
   /**
    * Bring the follow-up note back above the keyboard.
@@ -133,7 +136,11 @@ export default function VisitFarmerScreen() {
    * which is to say it does not move at all.
    */
   const revealNotes = useCallback(() => {
-    requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
+    // To the remarks field itself, not the end: the enquiry sits below it now,
+    // and scrolling to the end pushed the field off the top of the screen.
+    requestAnimationFrame(() =>
+      scrollRef.current?.scrollTo({ y: Math.max(notesY.current - 24, 0), animated: true })
+    );
   }, []);
 
   useEffect(() => {
@@ -147,6 +154,17 @@ export default function VisitFarmerScreen() {
   const [followUp, setFollowUp] = useState<Date | null>(null);
   const [followUpNote, setFollowUpNote] = useState('');
   const [showFollowUpPicker, setShowFollowUpPicker] = useState(false);
+  /**
+   * The farmer's enquiry, asked again on every visit (same questions as
+   * onboarding and Quick actions > Enquiry). Mandatory, and starts blank so it
+   * is really asked rather than carried over.
+   */
+  const [enquiry, setEnquiry] = useState<Enquiry>(blankEnquiry());
+  /**
+   * What was last saved from this screen. If the enquiry saves but the visit
+   * then fails, a retry must not log the same enquiry (and notify) twice.
+   */
+  const savedEnquiry = useRef<Enquiry | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -225,9 +243,20 @@ export default function VisitFarmerScreen() {
       setError('Write your remarks — what came of this visit.');
       return;
     }
+    const enquiryGap = enquiryMissing(enquiry);
+    if (enquiryGap) {
+      setError(enquiryGap);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
+      // Enquiry first: it goes into the farmer's enquiry history and notifies
+      // the dashboard, exactly like Quick actions > Enquiry.
+      if (!savedEnquiry.current || enquiryChanged(enquiry, savedEnquiry.current)) {
+        await api.setFarmerEnquiry(user._id, params.farmerId, enquiry);
+        savedEnquiry.current = enquiry;
+      }
       // Shrink here rather than at capture, so the preview never waits on it.
       const [farmUri, farmerUri] = await Promise.all([
         farmPhoto ? shrink(farmPhoto) : null,
@@ -441,8 +470,14 @@ export default function VisitFarmerScreen() {
                 date was set: a visit that leaves no word behind is a row in a
                 list that nobody can act on, and "no follow-up needed" is itself
                 worth writing down. */}
-            <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: Spacing.four }}>
-              Remarks from Farm visits 
+            <ThemedText
+              type="small"
+              themeColor="textSecondary"
+              style={{ marginTop: Spacing.four }}
+              onLayout={(e) => {
+                notesY.current = e.nativeEvent.layout.y;
+              }}>
+              Remarks from Farm visits
             </ThemedText>
             <TextInput
               value={followUpNote}
@@ -462,6 +497,12 @@ export default function VisitFarmerScreen() {
                 },
               ]}
             />
+
+            {/* Enquiry — same questions as onboarding. Mandatory. */}
+            <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: Spacing.four }}>
+              Enquiry <ThemedText style={{ color: Brand.danger }}>*</ThemedText>
+            </ThemedText>
+            <EnquiryFields value={enquiry} onChange={setEnquiry} required />
 
             {/* The two things most often needed while standing on the farm.
                 Both are separate records, so they open their own screens
