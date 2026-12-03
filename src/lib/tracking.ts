@@ -3,6 +3,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 
 import { api, GeoPoint, TrackingPause, TrackPoint } from './api';
+import { requestBatteryExemption } from './background-health';
 import { currentFix } from './location-fix';
 import { ensureSessionAudio, startSessionAudio, stopSessionAudio, tickSessionAudio } from './session-audio';
 
@@ -210,6 +211,10 @@ export async function startTracking(
       'Background location is needed so your route keeps recording with the phone locked. Enable "Allow all the time" for OneRoot in Settings.'
     );
   }
+
+  // Ask the OS not to battery-kill us mid-day. The system shows this once;
+  // best effort, and it must never block starting the day.
+  await requestBatteryExemption().catch(() => {});
 
   // An earlier END still waiting for signal goes first, so that day keeps its END.
   await flushPendingStop();

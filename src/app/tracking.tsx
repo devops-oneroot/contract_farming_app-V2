@@ -28,6 +28,7 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { api, Attendance, DayStats, isAttendanceStaff, MIN_ATTENDANCE_HOURS, TrackingSession } from '@/lib/api';
 import { confirmAction } from '@/lib/confirm';
+import { markOemHelpShown, oemAutostartSteps, openAppSettings, shouldShowOemHelp } from '@/lib/background-health';
 import { currentFix } from '@/lib/location-fix';
 import {
   flushBuffer,
@@ -163,11 +164,32 @@ export default function TrackingScreen() {
       });
       setSession(started);
       posthog?.capture('tracking_started', { role: user.role });
+      // On makers that kill background apps hard, the battery dialog alone is
+      // not enough - they also need Autostart. Show the steps once.
+      void maybeShowOemHelp();
     } catch (e: any) {
       Alert.alert('Could not start tracking', e?.message || 'Please try again.');
     } finally {
       setBusy(false);
     }
+  };
+
+  /** One-time, maker-specific "keep OneRoot running all day" guide. */
+  const maybeShowOemHelp = async () => {
+    try {
+      if (!(await shouldShowOemHelp())) return;
+      await markOemHelpShown();
+      Alert.alert(
+        'Keep tracking running all day',
+        `Your phone can stop OneRoot in the background and break your day's route and recording. To prevent that:\n\n${oemAutostartSteps()
+          .map((s, i) => `${i + 1}. ${s}`)
+          .join('\n')}`,
+        [
+          { text: 'Later', style: 'cancel' },
+          { text: 'Open settings', onPress: () => void openAppSettings() },
+        ]
+      );
+    } catch {}
   };
 
   const end = async (photoUri: string) => {
