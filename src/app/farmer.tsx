@@ -754,7 +754,7 @@ export default function FarmerScreen() {
                         </ThemedText>
                         {!contract ? (
                           <ThemedText type="small" themeColor="textSecondary">
-                            Regular farming
+                            Regular farming{item.dop ? ` · Planted ${fmt(new Date(item.dop))}` : ''}
                           </ThemedText>
                         ) : item.dop ? (
                           <ThemedText type="small" themeColor="textSecondary">

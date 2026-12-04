@@ -75,7 +75,8 @@ function describe(c: DraftCrop) {
   return [
     c.variety || null,
     `${c.area.trim()} acres`,
-    c.farmingType === 'regular' ? 'Regular' : c.dop ? `Planted ${formatDate(c.dop)}` : 'Contract',
+    c.farmingType === 'regular' ? 'Regular' : c.dop ? null : 'Contract',
+    c.dop ? `Planted ${formatDate(c.dop)}` : null,
   ]
     .filter(Boolean)
     .join(' · ');
@@ -276,7 +277,7 @@ export default function OnboardFarmerScreen() {
         variety: variety.trim(),
         farmingType,
         area: area.trim(),
-        dop: farmingType === 'contract' ? dop : null,
+        dop,
       },
     ]);
     setError(null);
@@ -313,8 +314,8 @@ export default function OnboardFarmerScreen() {
           variety: c.variety,
           farmingType: c.farmingType,
           area: c.area.trim() ? Number(c.area) : null,
-          // A regular crop follows no schedule, so a planting date would mean nothing.
-          dop: c.farmingType === 'contract' && c.dop ? c.dop.toISOString() : null,
+          // Both types record when the crop went in; only contract crops get a schedule from it.
+          dop: c.dop ? c.dop.toISOString() : null,
         })),
         // Always complete here — checked above.
         enquiry,
@@ -879,8 +880,9 @@ export default function OnboardFarmerScreen() {
                 </>
               )}
 
-              {/* D.O.P — contract crops only: it is what the schedule counts from. */}
-              {selectedCrop && farmingType === 'contract' && (
+              {/* D.O.P — both farming types. For a contract crop it is what the
+                  schedule counts from; a regular crop just records it. */}
+              {selectedCrop && (
                 <>
                   <ThemedText type="small" themeColor="textSecondary" style={styles.fieldLabel}>
                     D.O.P (Date of Planting)
@@ -908,8 +910,9 @@ export default function OnboardFarmerScreen() {
                     </Pressable>
                   )}
                   <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
-                    When the crop was actually sown — weeks or months back is normal. The Package
-                    of Practices counts from this date, and it can be filled in later.
+                    {farmingType === 'contract'
+                      ? 'When the crop was actually sown — weeks or months back is normal. The Package of Practices counts from this date, and it can be filled in later.'
+                      : 'When the crop was actually sown — weeks or months back is normal. Optional, and it can be filled in later.'}
                   </ThemedText>
                 </>
               )}
