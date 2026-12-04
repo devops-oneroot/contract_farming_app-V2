@@ -257,8 +257,8 @@ export default function EditFarmerScreen() {
         }
 
         for (const d of drafts) {
-          const contract = d.farmingType === 'contract';
-          const plantedOn = contract && d.dop ? d.dop.toISOString() : null;
+          // Kept for regular crops too — clearing it here wiped the D.O.P recorded at onboarding.
+          const plantedOn = d.dop ? d.dop.toISOString() : null;
           const acres = Number(d.area);
           const qty = d.quantity.trim() ? Number(d.quantity) : null;
 
@@ -616,9 +616,9 @@ export default function EditFarmerScreen() {
                     })}
                   </View>
 
-                  {/* Only a contract crop follows a schedule, so only it needs a date. */}
-                  {d.farmingType === 'contract' ? (
-                    <>
+                  {/* Both types record a planting date; only a contract crop's
+                      schedule counts from it. */}
+                  <>
                       <ThemedText type="small" themeColor="textSecondary" style={styles.label}>
                         Date of planting (D.O.P)
                       </ThemedText>
@@ -646,8 +646,7 @@ export default function EditFarmerScreen() {
                           <ThemedText type="linkPrimary">Done</ThemedText>
                         </Pressable>
                       ) : null}
-                    </>
-                  ) : null}
+                  </>
 
                   <ThemedText type="small" themeColor="textSecondary" style={styles.label}>
                     Expected yield (optional)
