@@ -223,6 +223,10 @@ export default function EditFarmerScreen() {
       if (!(Number(d.area) > 0)) {
         return Alert.alert('Check the area', `${label}: area must be a number greater than 0.`);
       }
+      // Mandatory for every crop - an older crop saved without one has to get it now.
+      if (!d.dop) {
+        return Alert.alert('Planting date missing', `${label}: please select the date of planting (D.O.P).`);
+      }
       if (d.quantity.trim() && !(Number(d.quantity) >= 0)) {
         return Alert.alert('Check the yield', `${label}: expected yield must be a number.`);
       }
@@ -620,13 +624,13 @@ export default function EditFarmerScreen() {
                       schedule counts from it. */}
                   <>
                       <ThemedText type="small" themeColor="textSecondary" style={styles.label}>
-                        Date of planting (D.O.P)
+                        Date of planting (D.O.P) <ThemedText style={{ color: '#e5484d' }}>*</ThemedText>
                       </ThemedText>
                       <Pressable
                         onPress={() => setDateFor(i)}
                         style={[styles.input, styles.dateBtn, { backgroundColor: theme.background }]}>
                         <ThemedText style={{ color: d.dop ? theme.text : theme.textSecondary }}>
-                          {d.dop ? fmtDate(d.dop) : 'Select the planting date'}
+                          {d.dop ? fmtDate(d.dop) : 'Select the planting date (required)'}
                         </ThemedText>
                         <Ionicons name="calendar-outline" size={18} color={theme.textSecondary} />
                       </Pressable>

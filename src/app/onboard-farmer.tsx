@@ -268,6 +268,12 @@ export default function OnboardFarmerScreen() {
       setSheetError('Area must be a number greater than 0.');
       return;
     }
+    // Every crop needs its planting date: a contract crop's schedule counts
+    // from it, and a regular crop's is what the office tracks.
+    if (!dop) {
+      setSheetError('Please select the date of planting (D.O.P).');
+      return;
+    }
     setCrops((cs) => [
       ...cs,
       {
@@ -880,18 +886,18 @@ export default function OnboardFarmerScreen() {
                 </>
               )}
 
-              {/* D.O.P — both farming types. For a contract crop it is what the
-                  schedule counts from; a regular crop just records it. */}
+              {/* D.O.P — mandatory, both farming types. For a contract crop it is
+                  what the schedule counts from; a regular crop records it. */}
               {selectedCrop && (
                 <>
                   <ThemedText type="small" themeColor="textSecondary" style={styles.fieldLabel}>
-                    D.O.P (Date of Planting)
+                    D.O.P (Date of Planting) <ThemedText style={{ color: '#e5484d' }}>*</ThemedText>
                   </ThemedText>
                   <Pressable
                     onPress={openDopPicker}
                     style={[styles.input, styles.dateBtn, { backgroundColor: theme.backgroundElement }]}>
                     <ThemedText style={{ color: dop ? theme.text : theme.textSecondary }}>
-                      {dop ? formatDate(dop) : '📅 Select date'}
+                      {dop ? formatDate(dop) : '📅 Select date (required)'}
                     </ThemedText>
                   </Pressable>
                   {/* iOS only — Android uses the imperative dialog above. */}
@@ -911,8 +917,8 @@ export default function OnboardFarmerScreen() {
                   )}
                   <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
                     {farmingType === 'contract'
-                      ? 'When the crop was actually sown — weeks or months back is normal. The Package of Practices counts from this date, and it can be filled in later.'
-                      : 'When the crop was actually sown — weeks or months back is normal. Optional, and it can be filled in later.'}
+                      ? 'When the crop was actually sown — weeks or months back is normal. The Package of Practices counts from this date.'
+                      : 'When the crop was actually sown — weeks or months back is normal.'}
                   </ThemedText>
                 </>
               )}
