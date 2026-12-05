@@ -111,6 +111,9 @@ export default function TrackingScreen() {
 
   // Start and end each want a photo, and a day in wants a photo plus a reason.
   const [capturing, setCapturing] = useState<Capturing | null>(null);
+  // The START / END photo, shown for a check (Retake or Use photo) before the
+  // day is actually started or ended - a blurred or wrong shot is the record.
+  const [review, setReview] = useState<{ which: 'start' | 'end'; uri: string } | null>(null);
   const [noFieldOpen, setNoFieldOpen] = useState(false);
   const [noFieldPhoto, setNoFieldPhoto] = useState<string | null>(null);
   const [reason, setReason] = useState('');
@@ -278,8 +281,7 @@ export default function TrackingScreen() {
   const onCapture = async (uri: string) => {
     const which = capturing;
     setCapturing(null);
-    if (which === 'start') await begin(uri);
-    else if (which === 'end') await end(uri);
+    if (which === 'start' || which === 'end') setReview({ which, uri });
     else if (which === 'no_field') setNoFieldPhoto(uri);
     else if (which === 'pause') {
       setPausePhoto(uri);
@@ -708,6 +710,67 @@ export default function TrackingScreen() {
         </View>
       </Modal>
 
+      {/* START / END photo check: retake it, or use it and start / end the day. */}
+      <Modal visible={!!review} transparent animationType="slide" onRequestClose={() => setReview(null)}>
+        <View style={styles.backdrop}>
+          <View style={[styles.sheet, { backgroundColor: screenBg }]}>
+            <View style={styles.sheetBar}>
+              <Pressable onPress={() => setReview(null)} hitSlop={10} accessibilityLabel="Cancel">
+                <Ionicons name="close" size={24} color={theme.text} />
+              </Pressable>
+              <ThemedText type="smallBold">{review?.which === 'end' ? 'End photo' : 'Start photo'}</ThemedText>
+              <View style={{ width: 24 }} />
+            </View>
+
+            <View style={styles.sheetBody}>
+              {review ? <RNImage source={{ uri: review.uri }} style={styles.reviewPhoto} resizeMode="cover" /> : null}
+              <ThemedText type="small" themeColor="textSecondary" style={{ textAlign: 'center', marginTop: Spacing.two }}>
+                Check the photo is clear. {review?.which === 'end' ? 'The day ends' : 'The day starts'} only when you
+                tap Use photo.
+              </ThemedText>
+
+              <View style={styles.reviewRow}>
+                <Pressable
+                  onPress={() => {
+                    const which = review?.which;
+                    setReview(null);
+                    if (which) setCapturing(which);
+                  }}
+                  style={({ pressed }) => [styles.reviewBtn, { borderColor: GREEN }, pressed && { opacity: 0.7 }]}>
+                  <Ionicons name="camera-reverse-outline" size={18} color={GREEN} />
+                  <ThemedText type="smallBold" style={{ color: GREEN }}>
+                    Retake
+                  </ThemedText>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    const r = review;
+                    setReview(null);
+                    if (!r) return;
+                    if (r.which === 'start') void begin(r.uri);
+                    else void end(r.uri);
+                  }}
+                  disabled={busy}
+                  style={({ pressed }) => [
+                    styles.reviewBtn,
+                    {
+                      backgroundColor: review?.which === 'end' ? Brand.danger : GREEN,
+                      borderColor: review?.which === 'end' ? Brand.danger : GREEN,
+                      opacity: busy ? 0.6 : 1,
+                    },
+                    pressed && { opacity: 0.85 },
+                  ]}>
+                  <Ionicons name="checkmark" size={18} color="#fff" />
+                  <ThemedText type="smallBold" style={{ color: '#fff' }}>
+                    {review?.which === 'end' ? 'Use photo · END' : 'Use photo · START'}
+                  </ThemedText>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {capturing && (
         <CameraCapture
           onCapture={onCapture}
@@ -838,4 +901,16 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.three,
   },
   sheetBody: { paddingHorizontal: Spacing.four, paddingBottom: Spacing.six },
+  reviewPhoto: { width: '100%', aspectRatio: 3 / 4, maxHeight: 420, borderRadius: Spacing.three, backgroundColor: '#d8d8d8' },
+  reviewRow: { flexDirection: 'row', gap: Spacing.three, marginTop: Spacing.four },
+  reviewBtn: {
+    flex: 1,
+    height: 50,
+    borderRadius: Spacing.three,
+    borderWidth: 1.5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.two,
+  },
 });
