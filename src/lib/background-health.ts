@@ -1,8 +1,31 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { requireOptionalNativeModule } from 'expo';
 import * as Application from 'expo-application';
 import * as Device from 'expo-device';
-import * as IntentLauncher from 'expo-intent-launcher';
 import { Linking, Platform } from 'react-native';
+
+type IntentLauncherModule = typeof import('expo-intent-launcher');
+
+/**
+ * expo-intent-launcher, loaded on first use - or null where the installed
+ * build has no such native module.
+ *
+ * It was added after the APK the field staff have (24 Nov), and OTA updates
+ * still reach that APK. Imported at the top of this file, its native lookup
+ * threw at start-up, so every update crashed on launch and expo-updates
+ * rolled the phone back to the previous update - it looked as if the OTA had
+ * never arrived. On such builds the settings shortcuts below simply do
+ * nothing until the phone gets a newer APK.
+ */
+function intentLauncher(): IntentLauncherModule | null {
+  if (Platform.OS !== 'android') return null;
+  if (!requireOptionalNativeModule('ExpoIntentLauncher')) return null;
+  try {
+    return require('expo-intent-launcher') as IntentLauncherModule;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Keeping the day alive for its whole length.
@@ -44,6 +67,9 @@ export function isAggressiveOem() {
  */
 export async function requestBatteryExemption(force = false) {
   if (Platform.OS !== 'android') return;
+  // Not on this build: leave it un-asked, so a newer APK still asks once.
+  const IntentLauncher = intentLauncher();
+  if (!IntentLauncher) return;
   if (!force) {
     const asked = await AsyncStorage.getItem(ASKED_BATTERY_KEY).catch(() => null);
     if (asked) return;
@@ -63,7 +89,8 @@ export async function requestBatteryExemption(force = false) {
 
 /** Open this app's system settings page - where battery and autostart live on most makers. */
 export async function openAppSettings() {
-  if (Platform.OS === 'android') {
+  const IntentLauncher = intentLauncher();
+  if (IntentLauncher) {
     try {
       await IntentLauncher.startActivityAsync(IntentLauncher.ActivityAction.APPLICATION_DETAILS_SETTINGS, {
         data: `package:${pkg}`,
