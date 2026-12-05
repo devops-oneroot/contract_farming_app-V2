@@ -11,6 +11,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { AppState, Platform } from 'react-native';
 
 import { api } from './api';
+import { claimMicForTracking } from './tracking-service';
 
 /**
  * The audio of a whole tracked day, START to END.
@@ -27,12 +28,20 @@ import { api } from './api';
  * and is recovered on the next launch. 16 kHz mono at 24 kbps is ~11 MB an hour
  * - plenty for speech, and a field connection can carry it.
  *
- * Recording runs in expo-audio's foreground service (notification "Recording"),
- * started from the foreground at START / RESUME. Android 14 does not let an app
- * START a microphone service from the background, so a recorder that died
- * (notification Stop, app killed) is restarted the next time the app is opened,
- * never from the background. Rotation never stops the service: the next
- * recorder starts before the old one stops.
+ * On Android the day's audio has NO notification of its own. It records under
+ * the tracking service ("OneRoot is tracking your day"), which holds the
+ * microphone as well as location (patches/expo-location, tracking-service.ts),
+ * so it keeps recording with the phone locked or the app closed, exactly as
+ * long as tracking does. The recorders are made `withoutForegroundService`
+ * (patches/expo-audio): no "Recording" notification, and never paused when the
+ * app leaves the screen. Farmer onboarding still records with its own
+ * notification - only this all-day recording is folded into tracking's.
+ *
+ * Android 14 lets the tracking service take the microphone only while the app
+ * is on screen, so it is claimed at START / RESUME and each time the app comes
+ * back. If the OS kills the app, tracking restarts on its own but the
+ * microphone cannot: the recording picks up the next time the app is opened.
+ * Rotation starts the next recorder before the old one stops.
  *
  * Lives outside React (like tracking.ts) because the location task, which has
  * no React state, is what rotates and uploads.
@@ -79,6 +88,8 @@ const OPTIONS =
         isMeteringEnabled: false,
         outputFormat: 'aac_adts',
         audioEncoder: 'aac',
+        // Patched option: no "Recording" notification - see the note above.
+        withoutForegroundService: true,
       };
 
 const RECORD_MODE: Partial<AudioMode> = {
@@ -198,8 +209,8 @@ async function openRecorder(sessionId: string): Promise<Live> {
     stopping: false,
     sub: { remove: () => {} },
   };
-  // Stopped from outside: the notification's Stop, or the OS. Keep what was
-  // recorded; it is restarted the next time the app is opened.
+  // Stopped from outside (the OS, an error). Keep what was recorded; it is
+  // restarted the next time the app is opened.
   seg.sub = recorder.addListener('recordingStatusUpdate', (s: any) => {
     if (!s?.isFinished || seg.stopping) return;
     seg.stopping = true;
@@ -257,6 +268,9 @@ async function begin(sessionId: string) {
   }
   const perm = await AudioModule.getRecordingPermissionsAsync().catch(() => null);
   if (!perm?.granted) return;
+  // The tracking service takes the microphone now, while the app is on screen,
+  // so the recording carries on once it is not.
+  await claimMicForTracking();
   await setAudioModeAsync(RECORD_MODE).catch(() => {});
   live = await openRecorder(sessionId);
 }
@@ -322,6 +336,9 @@ export function ensureSessionAudio() {
     const wanted = await AsyncStorage.getItem(WANTED_KEY).catch(() => null);
     if (!wanted) return;
     if (live && live.sessionId === wanted) {
+      // Back on screen: the moment the tracking service may take the
+      // microphone again (e.g. after the OS restarted it in the background).
+      if (AppState.currentState === 'active') await claimMicForTracking();
       if (!live.recorder.isRecording) {
         try {
           await setAudioModeAsync(RECORD_MODE).catch(() => {});

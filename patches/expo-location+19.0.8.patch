@@ -1,0 +1,182 @@
+diff --git a/node_modules/expo-location/android/src/main/AndroidManifest.xml b/node_modules/expo-location/android/src/main/AndroidManifest.xml
+index 2b64552..1e306b7 100644
+--- a/node_modules/expo-location/android/src/main/AndroidManifest.xml
++++ b/node_modules/expo-location/android/src/main/AndroidManifest.xml
+@@ -6,6 +6,6 @@
+     <service
+       android:name=".services.LocationTaskService"
+       android:exported="false"
+-      android:foregroundServiceType="location" />
++      android:foregroundServiceType="location|microphone" />
+   </application>
+ </manifest>
+diff --git a/node_modules/expo-location/android/src/main/java/expo/modules/location/LocationModule.kt b/node_modules/expo-location/android/src/main/java/expo/modules/location/LocationModule.kt
+index 46e2ec5..dd8ecb8 100644
+--- a/node_modules/expo-location/android/src/main/java/expo/modules/location/LocationModule.kt
++++ b/node_modules/expo-location/android/src/main/java/expo/modules/location/LocationModule.kt
+@@ -38,9 +38,11 @@ import expo.modules.interfaces.taskManager.TaskManagerInterface
+ import expo.modules.kotlin.Promise
+ import expo.modules.kotlin.exception.Exceptions
+ import expo.modules.kotlin.functions.Coroutine
++import expo.modules.kotlin.functions.Queues
+ import expo.modules.kotlin.modules.Module
+ import expo.modules.kotlin.modules.ModuleDefinition
+ import expo.modules.location.records.GeocodeResponse
++import expo.modules.location.services.LocationTaskService
+ import expo.modules.location.records.GeofencingOptions
+ import expo.modules.location.records.Heading
+ import expo.modules.location.records.HeadingEventResponse
+@@ -97,6 +99,13 @@ class LocationModule : Module(), LifecycleEventListener, SensorEventListener, Ac
+ 
+     Events(HEADING_EVENT_NAME, LOCATION_EVENT_NAME)
+ 
++    // OneRoot patch: let the running tracking service hold the microphone, so
++    // the day's audio records under its notification. Call in the foreground,
++    // after the microphone permission is granted. Resolves true when it does.
++    AsyncFunction("oneRootClaimMicrophoneAsync") {
++      return@AsyncFunction LocationTaskService.refreshRunning()
++    }.runOnQueue(Queues.MAIN)
++
+     // Deprecated
+     AsyncFunction("requestPermissionsAsync") Coroutine { ->
+       val permissionsManager = appContext.permissions ?: throw NoPermissionsModuleException()
+diff --git a/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt b/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
+index 80647ab..6dff0d6 100644
+--- a/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
++++ b/node_modules/expo-location/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
+@@ -1,5 +1,6 @@
+ package expo.modules.location.services
+ 
++import android.Manifest
+ import android.annotation.TargetApi
+ import android.app.Notification
+ import android.app.NotificationChannel
+@@ -8,11 +9,14 @@ import android.app.PendingIntent
+ import android.app.Service
+ import android.content.Context
+ import android.content.Intent
++import android.content.pm.PackageManager
++import android.content.pm.ServiceInfo
+ import android.graphics.Color
+ import android.os.Binder
+ import android.os.Build
+ import android.os.Bundle
+ import android.os.IBinder
++import android.util.Log
+ 
+ class LocationTaskService : Service() {
+   private var mChannelId: String? = null
+@@ -21,6 +25,11 @@ class LocationTaskService : Service() {
+   private val mServiceId = sServiceId++
+   private val mBinder: IBinder = ServiceBinder()
+ 
++  // OneRoot patch: the options this service was last shown with, and the
++  // foreground types it holds - so it can claim the microphone later on.
++  private var mLastOptions: Bundle? = null
++  private var mTypes = 0
++
+   inner class ServiceBinder : Binder() {
+     val service: LocationTaskService
+       get() = this@LocationTaskService
+@@ -47,10 +56,19 @@ class LocationTaskService : Service() {
+   }
+ 
+   fun stop() {
++    // OneRoot patch: forget this service, so nothing re-claims it once stopped.
++    if (sRunning === this) sRunning = null
++    mTypes = 0
+     stopForeground(true)
+     stopSelf()
+   }
+ 
++  // OneRoot patch: a service the OS destroyed must not be re-claimed.
++  override fun onDestroy() {
++    if (sRunning === this) sRunning = null
++    super.onDestroy()
++  }
++
+   override fun onTaskRemoved(rootIntent: Intent) {
+     if (mKillService) {
+       super.onTaskRemoved(rootIntent)
+@@ -59,8 +77,65 @@ class LocationTaskService : Service() {
+   }
+ 
+   fun startForeground(serviceOptions: Bundle) {
++    // OneRoot patch: remember the options and this service, for refreshForegroundTypes().
++    mLastOptions = serviceOptions
++    sRunning = this
+     val notification = buildServiceNotification(serviceOptions)
+-    startForeground(mServiceId, notification)
++    startForegroundWithTypes(notification)
++  }
++
++  /**
++   * OneRoot patch: the day's audio records under THIS service and its one
++   * notification ("OneRoot is tracking your day"), instead of a second
++   * "Recording" notification of its own.
++   *
++   * The service is location, plus microphone when RECORD_AUDIO is granted.
++   * Android 14 refuses the microphone type when this is called from the
++   * background (e.g. the OS restarting the service after killing the app);
++   * tracking must never fail over that, so it falls back to location only -
++   * or, if the service already holds the microphone, keeps it and only
++   * redraws the notification. Opening the app claims it again.
++   */
++  private fun startForegroundWithTypes(notification: Notification) {
++    // Before Android 11 there is no microphone type, and the microphone is not
++    // restricted in the background: the manifest's types are used as before.
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
++      startForeground(mServiceId, notification)
++      return
++    }
++    val location = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
++    val mic = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
++    val canRecord = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
++    val types = if (canRecord) location or mic else location
++    try {
++      startForeground(mServiceId, notification, types)
++      mTypes = types
++    } catch (e: Exception) {
++      if (types == location) throw e
++      Log.w(TAG, "Microphone not allowed for the tracking service right now; keeping location", e)
++      if ((mTypes and mic) != 0) {
++        (getSystemService(NOTIFICATION_SERVICE) as? NotificationManager)?.notify(mServiceId, notification)
++        return
++      }
++      startForeground(mServiceId, notification, location)
++      mTypes = location
++    }
++  }
++
++  /** OneRoot patch: does this service hold the microphone? */
++  fun holdsMicrophone(): Boolean =
++    Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
++      (mTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0
++
++  /**
++   * OneRoot patch: claim the foreground types again - called from the app, in
++   * the foreground, once the microphone permission is granted. True when the
++   * service now holds the microphone.
++   */
++  fun refreshForegroundTypes(): Boolean {
++    val options = mLastOptions ?: return false
++    startForeground(options)
++    return holdsMicrophone()
+   }
+ 
+   //region private
+@@ -116,5 +191,14 @@ class LocationTaskService : Service() {
+ 
+   companion object {
+     private var sServiceId = 481756
++    private const val TAG = "LocationTaskService"
++
++    // OneRoot patch: the tracking service now running, if any.
++    @Volatile
++    private var sRunning: LocationTaskService? = null
++
++    /** OneRoot patch: re-claim the running tracking service's types. False when none is running. */
++    @JvmStatic
++    fun refreshRunning(): Boolean = sRunning?.refreshForegroundTypes() ?: false
+   }
+ }

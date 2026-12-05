@@ -1,17 +1,89 @@
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+index 49a53af..cc20294 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioModule.kt
+@@ -225,8 +225,11 @@ class AudioModule : Module() {
+         }
+ 
+         recorders.values.forEach { recorder ->
+-          if (recorder.isRecording) {
++          // OneRoot patch: a recorder meant to run in the background keeps
++          // recording; only the others are paused (and resumed on return).
++          if (recorder.isRecording && !recorder.keepsRecordingInBackground()) {
+             recorder.pauseRecording()
++            recorder.pausedForBackground = true
+           }
+         }
+       }
+@@ -247,7 +250,9 @@ class AudioModule : Module() {
+         }
+ 
+         recorders.values.forEach { recorder ->
+-          if (recorder.isPaused) {
++          // OneRoot patch: only what going to the background paused - not a
++          // recorder paused on purpose (e.g. from its notification).
++          if (recorder.isPaused && recorder.pausedForBackground) {
+             recorder.record()
+           }
+         }
+@@ -466,7 +471,10 @@ class AudioModule : Module() {
+     Class(AudioRecorder::class) {
+       Constructor { options: RecordingOptions ->
+         val recorder = AudioRecorder(
+-          appContext.throwingActivity.applicationContext,
++          // OneRoot patch: the app's context, not the Activity's - the day's
++          // audio starts its next segment from the background location task,
++          // when the app may have been closed and there is no Activity.
++          (appContext.reactContext ?: appContext.throwingActivity).applicationContext,
+           appContext,
+           options
+         )
+@@ -628,7 +636,8 @@ class AudioModule : Module() {
+     runBlocking(appContext.mainQueue.coroutineContext) { block() }
+ 
+   private fun checkRecordingPermission() {
+-    val permission = ContextCompat.checkSelfPermission(appContext.throwingActivity.applicationContext, Manifest.permission.RECORD_AUDIO)
++    // OneRoot patch: works with no Activity too (see the AudioRecorder constructor).
++    val permission = ContextCompat.checkSelfPermission((appContext.reactContext ?: appContext.throwingActivity).applicationContext, Manifest.permission.RECORD_AUDIO)
+     if (permission != PackageManager.PERMISSION_GRANTED) {
+       throw AudioPermissionsException()
+     }
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecorder.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecorder.kt
-index 1e675c4..a5c9a87 100644
+index 1e675c4..8022831 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecorder.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecorder.kt
-@@ -90,6 +90,8 @@ class AudioRecorder(
+@@ -44,9 +44,20 @@ class AudioRecorder(
+   var isRecording = false
+   var isPaused = false
+   private var recordingTimerJob: Job? = null
++  // OneRoot patch: never true for a recorder made withoutForegroundService,
++  // whatever the audio mode says.
+   var useForegroundService = false
++    set(value) {
++      field = value && !options.withoutForegroundService
++    }
+   private var isRegisteredWithService = false
+ 
++  /** OneRoot patch: paused because the app left the screen - the only kind resumed when it returns. */
++  var pausedForBackground = false
++
++  /** OneRoot patch: keeps recording when the app leaves the screen (its own service, or the tracking one). */
++  fun keepsRecordingInBackground() = useForegroundService || options.withoutForegroundService
++
+   private fun currentFileUrl(): String? =
+     filePath?.let(::File)?.toUri()?.toString()
+ 
+@@ -90,6 +101,9 @@ class AudioRecorder(
    }
  
    fun record() {
++    pausedForBackground = false
 +    // OneRoot patch: what is already on file, so the notification timer resumes from it.
 +    val alreadyRecorded = if (isPaused) durationAlreadyRecorded else 0L
      if (isPaused) {
        recorder?.resume()
      } else {
-@@ -103,6 +105,31 @@ class AudioRecorder(
+@@ -103,6 +117,31 @@ class AudioRecorder(
        AudioRecordingService.startService(context, this)
        isRegisteredWithService = true
      }
@@ -43,7 +115,7 @@ index 1e675c4..a5c9a87 100644
    }
  
    fun recordWithOptions(atTimeSeconds: Double? = null, forDurationSeconds: Double? = null) {
-@@ -139,6 +166,11 @@ class AudioRecorder(
+@@ -139,6 +178,11 @@ class AudioRecorder(
      durationAlreadyRecorded = getAudioRecorderDurationMillis()
      isRecording = false
      isPaused = true
@@ -55,7 +127,7 @@ index 1e675c4..a5c9a87 100644
    }
  
    fun stopRecording(): Bundle {
-@@ -173,7 +205,9 @@ class AudioRecorder(
+@@ -173,7 +217,9 @@ class AudioRecorder(
            "isFinished" to true,
            "hasError" to false,
            "error" to null,
@@ -66,6 +138,24 @@ index 1e675c4..a5c9a87 100644
          )
        )
      }
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
+index 092af43..75129f7 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
+@@ -29,7 +29,12 @@ data class RecordingOptions(
+   @Field val audioEncoder: AndroidAudioEncoder?,
+   @Field val maxFileSize: Int?,
+   @Field val isMeteringEnabled: Boolean = false,
+-  @Field val audioSource: RecordingSource?
++  @Field val audioSource: RecordingSource?,
++  // OneRoot patch: record without this library's own foreground service (and
++  // its "Recording" notification). The recorder relies on another service of
++  // the app holding the microphone - the tracking service - and keeps
++  // recording when the app leaves the screen.
++  @Field val withoutForegroundService: Boolean = false
+ ) : Record
+ 
+ class Metadata(
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioRecordingService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioRecordingService.kt
 index 8328abb..d600d10 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioRecordingService.kt

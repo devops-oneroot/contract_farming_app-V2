@@ -65,7 +65,12 @@ export function useOnboardingRecorder() {
       setPermitted(granted.granted);
       if (!granted.granted) return;
 
-      await setAudioModeAsync(audioModeKeepingSession({ allowsRecording: true, playsInSilentMode: true }));
+      // Onboarding records with its own "Recording" notification (expo-audio's
+      // foreground service), unlike the all-day recording, which has none of
+      // its own. It also keeps recording if the agent leaves the screen.
+      await setAudioModeAsync(
+        audioModeKeepingSession({ allowsRecording: true, playsInSilentMode: true, allowsBackgroundRecording: true })
+      );
       await recorder.prepareToRecordAsync();
       recorder.record();
       started.current = true;
