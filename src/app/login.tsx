@@ -4,10 +4,10 @@ import { Text } from '@/components/exo-text';
 
 import { AUTH, AuthButton, AuthError, AuthField, AuthHeading, AuthScaffold } from '@/components/auth-scaffold';
 import { useAuth } from '@/context/auth';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 import { api } from '@/lib/api';
-
-/** Oneroot@ + a 10-digit number: the longest password anyone is given. */
-const MAX_PASSWORD = 18;
+import { versionWithDate } from '@/lib/app-version';
+import { asMobile, DEFAULT_PASSWORD_PREFIX, LIMITS, mobileError, mobileHint, passwordError } from '@/lib/validation';
 
 function AuthNote({ text }: { text: string }) {
   return <Text style={styles.note}>{text}</Text>;
@@ -17,26 +17,24 @@ export default function LoginScreen() {
   const { signIn } = useAuth();
 
   const [mobile, setMobile] = useState('');
-  const [password, setPassword] = useState('');
+  // Prefilled with the default-password prefix so most people only type their
+  // number after it. It is an ordinary value: they can edit or clear it.
+  const [password, setPassword] = useState(DEFAULT_PASSWORD_PREFIX);
+  const [mobileBlurred, setMobileBlurred] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // Server / network problems that are not about one field.
   const [error, setError] = useState<string | null>(null);
-  // Which field the error is about, so only that one turns red.
-  const [errorField, setErrorField] = useState<'mobile' | 'password' | null>(null);
+  // What is wrong with each field, shown in red under it.
+  const { errors, check, clear, set } = useFieldErrors<'mobile' | 'password'>();
   const passwordRef = useRef<RNTextInput>(null);
 
-  const fail = (msg: string, field: 'mobile' | 'password' | null = null) => {
-    setError(msg);
-    setErrorField(field);
-  };
-  const clearError = () => {
-    setError(null);
-    setErrorField(null);
-  };
-
   const onSignIn = async () => {
-    clearError();
-    if (!/^\d{10}$/.test(mobile.trim())) return fail('Enter your 10-digit phone number.', 'mobile');
-    if (!password) return fail('Please enter your password.', 'password');
+    setError(null);
+    const ok = check({
+      mobile: mobileError(mobile, { label: 'phone number' }),
+      password: passwordError(password),
+    });
+    if (!ok) return;
 
     setSubmitting(true);
     try {
@@ -44,7 +42,9 @@ export default function LoginScreen() {
       // RootNavigation redirects to home once user is set.
     } catch (e: any) {
       const msg: string = e?.message || 'Could not sign in. Is the backend running?';
-      fail(msg, /password/i.test(msg) ? 'password' : /number|registered/i.test(msg) ? 'mobile' : null);
+      if (/password/i.test(msg)) set('password', msg);
+      else if (/number|registered/i.test(msg)) set('mobile', msg);
+      else setError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -59,9 +59,10 @@ export default function LoginScreen() {
         icon="call-outline"
         value={mobile}
         onChangeText={(t) => {
-          setMobile(t.replace(/[^\d]/g, '').slice(0, 10));
-          if (errorField === 'mobile') clearError();
+          setMobile(asMobile(t));
+          clear('mobile');
         }}
+        onBlur={() => setMobileBlurred(true)}
         placeholder="10-digit phone number"
         keyboardType="phone-pad"
         textContentType="telephoneNumber"
@@ -69,7 +70,7 @@ export default function LoginScreen() {
         maxLength={10}
         returnKeyType="next"
         onSubmitEditing={() => passwordRef.current?.focus()}
-        error={errorField === 'mobile'}
+        errorText={errors.mobile ?? mobileHint(mobile, mobileBlurred)}
       />
 
       <AuthField
@@ -80,17 +81,17 @@ export default function LoginScreen() {
         value={password}
         onChangeText={(t) => {
           setPassword(t);
-          if (errorField === 'password') clearError();
+          clear('password');
         }}
         placeholder="Enter your password"
         textContentType="password"
         autoComplete="password"
         // The default password is Oneroot@ + 10 digits: 18 characters.
-        maxLength={MAX_PASSWORD}
+        maxLength={LIMITS.passwordMax}
         returnKeyType="go"
         onSubmitEditing={onSignIn}
-        error={errorField === 'password'}
-        hint="Default password: Oneroot@ followed by your phone number (Eg: Oneroot@9876543210)"
+        errorText={errors.password}
+        hint="Oneroot@ is filled in for you - type your phone number after it (Eg: Oneroot@9876543210). Clear it if your password is different."
       />
 
       <AuthError message={error} />
@@ -99,10 +100,14 @@ export default function LoginScreen() {
 
       {/* No sign-up: accounts are created by a senior agronomist. */}
       <AuthNote text="New to OneRoot? Ask your senior agronomist to create your account." />
+
+      {/* Which build this is, so support can tell from a screenshot of the sign-in screen. */}
+      <Text style={styles.version}>{versionWithDate()}</Text>
     </AuthScaffold>
   );
 }
 
 const styles = StyleSheet.create({
   note: { marginTop: 18, textAlign: 'center', fontSize: 13, color: AUTH.subtitle },
+  version: { marginTop: 14, textAlign: 'center', fontSize: 11, color: AUTH.subtitle, opacity: 0.8 },
 });

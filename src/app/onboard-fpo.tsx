@@ -25,8 +25,24 @@ import { Brand, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 import { useTheme } from '@/hooks/use-theme';
 import { api, CatalogCrop, FarmAddress, FpoMember, PlaceHit } from '@/lib/api';
+import {
+  asInteger,
+  asMobile,
+  asName,
+  asShortText,
+  isValidMobile,
+  LIMITS,
+  MOBILE_DIGITS,
+  mobileError,
+  mobileHint,
+  nameError,
+  numberError,
+  textError,
+} from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
 
 const GREEN = Brand.primary;
 const GREEN_SURFACE = Brand.surface;
@@ -78,6 +94,9 @@ export default function OnboardFpoScreen() {
 
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
+  const [mobileBlurred, setMobileBlurred] = useState(false);
+  /** Numbers already on record when editing: saved before the 10-digit rule, so left alone unless changed. */
+  const savedNumbers = useRef<Set<string>>(new Set());
   const [role, setRole] = useState('');
   const [otherRole, setOtherRole] = useState('');
   const [crops, setCrops] = useState<string[]>([]);
@@ -93,7 +112,13 @@ export default function OnboardFpoScreen() {
 
   const [catalog, setCatalog] = useState<CatalogCrop[]>([]);
   const [saving, setSaving] = useState(false);
+  // Problems that are not about one field: loading, the server.
   const [error, setError] = useState<string | null>(null);
+  /**
+   * What is wrong with each field, shown in red under it. Other people at the
+   * FPO are keyed by their row: `m0Name`, `m0Mobile`, `m1Name`…
+   */
+  const { errors, check, clear, set, setErrors } = useFieldErrors<string>();
 
   /**
    * An FPO already holding the number being typed.
@@ -165,7 +190,7 @@ export default function OnboardFpoScreen() {
    */
   useEffect(() => {
     const number = mobile.trim();
-    if (!/^\d{7,15}$/.test(number)) {
+    if (!isValidMobile(number)) {
       setDuplicate(null);
       return;
     }
@@ -225,6 +250,7 @@ export default function OnboardFpoScreen() {
         const f = await api.getFpo(fpoId);
         setName(f.name);
         setMobile(f.mobile);
+        savedNumbers.current = new Set([f.mobile, ...(f.members ?? []).map((m) => m.mobile)].filter(Boolean));
         setRole(ROLES.includes(f.role) ? f.role : f.role ? 'Other' : '');
         setOtherRole(ROLES.includes(f.role) ? '' : f.role);
         setCrops(f.crops ?? []);
@@ -310,36 +336,43 @@ export default function OnboardFpoScreen() {
   const patchMember = (i: number, patch: Partial<FpoMember>) =>
     setMembers((ms) => ms.map((m, k) => (k === i ? { ...m, ...patch } : m)));
 
-  const dropMember = (i: number) => setMembers((ms) => ms.filter((_, k) => k !== i));
+  const dropMember = (i: number) => {
+    setMembers((ms) => ms.filter((_, k) => k !== i));
+    // Rows below shift up a place, so per-row messages would land on the wrong person.
+    setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !/^m\d+/.test(k))));
+  };
 
   const save = async () => {
     if (!user) return;
     const finalRole = (role === 'Other' ? otherRole : role).trim();
 
-    if (!name.trim()) {
-      setError("Enter the representative's name.");
-      return;
-    }
-    if (!/^\d{7,15}$/.test(mobile.trim())) {
-      setError('Enter a valid mobile number.');
-      return;
-    }
-    const count = farmerCount.trim() ? Number(farmerCount) : 0;
-    if (!Number.isFinite(count) || count < 0) {
-      setError('How many farmers must be a number.');
-      return;
-    }
     /**
      * Empty rows are dropped rather than complained about — tapping "Add
      * person" and changing your mind is not a mistake worth a message. A row
      * with only a number, though, is an unfinished thought worth catching.
      */
-    const extras = members.filter((m) => m.name.trim() || m.mobile.trim());
-    const nameless = extras.findIndex((m) => !m.name.trim());
-    if (nameless >= 0) {
-      setError(`Person ${nameless + 2} needs a name, or clear their number.`);
+    const memberChecks: Record<string, string | null> = {};
+    members.forEach((m, i) => {
+      if (!m.name.trim() && !m.mobile.trim()) return;
+      memberChecks[`m${i}Name`] = nameError(m.name, { label: `name of person ${i + 2}` });
+      memberChecks[`m${i}Mobile`] = savedNumbers.current.has(m.mobile.trim())
+        ? null
+        : mobileError(m.mobile, { required: false, label: 'number' });
+    });
+    setError(null);
+    const ok = check({
+      name: nameError(name, { label: "representative's name" }),
+      mobile: savedNumbers.current.has(mobile.trim()) ? null : mobileError(mobile),
+      otherRole: role === 'Other' ? textError(otherRole, { label: 'their role' }) : null,
+      farmerCount: numberError(farmerCount, { required: false, allowZero: true, label: 'number of farmers', max: 999999 }),
+      ...memberChecks,
+    });
+    if (!ok) {
+      setError('Please fix the fields marked in red.');
       return;
     }
+    const count = farmerCount.trim() ? Number(farmerCount) : 0;
+    const extras = members.filter((m) => m.name.trim() || m.mobile.trim());
 
     setSaving(true);
     setError(null);
@@ -376,13 +409,16 @@ export default function OnboardFpoScreen() {
         ]);
       }
     } catch (e: any) {
-      setError(e?.message || 'Could not save this FPO.');
+      const msg: string = e?.message || 'Could not save this FPO.';
+      if (/mobile|number|registered/i.test(msg)) set('mobile', msg);
+      else setError(msg);
     } finally {
       setSaving(false);
     }
   };
 
   const field = [styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }];
+  const mobileMsg = errors.mobile ?? (savedNumbers.current.has(mobile) ? null : mobileHint(mobile, mobileBlurred));
 
   return (
     <View style={[styles.container, { backgroundColor: screenBg }]}>
@@ -513,25 +549,35 @@ export default function OnboardFpoScreen() {
             </ThemedText>
             <TextInput
               value={name}
-              onChangeText={setName}
+              onChangeText={(v) => {
+                setName(asName(v));
+                clear('name');
+              }}
+              maxLength={LIMITS.name}
               placeholder="Representative's name"
               placeholderTextColor={theme.textSecondary}
               autoCapitalize="words"
-              style={field}
+              style={[...field, errors.name && styles.inputError]}
             />
+            <FieldError message={errors.name} />
 
             <ThemedText type="small" themeColor="textSecondary" style={styles.label}>
               Mobile number <ThemedText style={{ color: Brand.danger }}>*</ThemedText>
             </ThemedText>
             <TextInput
               value={mobile}
-              onChangeText={(v) => setMobile(v.replace(/[^\d]/g, ''))}
+              onChangeText={(v) => {
+                setMobile(asMobile(v));
+                clear('mobile');
+              }}
+              onBlur={() => setMobileBlurred(true)}
               placeholder="10-digit number"
               placeholderTextColor={theme.textSecondary}
               keyboardType="number-pad"
-              maxLength={15}
-              style={field}
+              maxLength={MOBILE_DIGITS}
+              style={[...field, !!mobileMsg && styles.inputError]}
             />
+            <FieldError message={mobileMsg} />
 
             {/* Found before the form is filled in, and offering the one useful
                 next move: open the record that already exists. */}
@@ -589,12 +635,17 @@ export default function OnboardFpoScreen() {
             {role === 'Other' && (
               <TextInput
                 value={otherRole}
-                onChangeText={setOtherRole}
+                onChangeText={(v) => {
+                  setOtherRole(asShortText(v));
+                  clear('otherRole');
+                }}
+                maxLength={LIMITS.shortText}
                 placeholder="What is their role?"
                 placeholderTextColor={theme.textSecondary}
-                style={[...field, { marginTop: Spacing.two }]}
+                style={[...field, { marginTop: Spacing.two }, errors.otherRole && styles.inputError]}
               />
             )}
+            {role === 'Other' && <FieldError message={errors.otherRole} />}
 
             {/* Optional throughout. An FPO is a committee, and the agronomist
                 often meets three of them at once. */}
@@ -615,28 +666,42 @@ export default function OnboardFpoScreen() {
                 </View>
                 <TextInput
                   value={m.name}
-                  onChangeText={(v) => patchMember(i, { name: v })}
+                  onChangeText={(v) => {
+                    patchMember(i, { name: asName(v) });
+                    clear(`m${i}Name`);
+                  }}
+                  maxLength={LIMITS.name}
                   placeholder="Name"
                   placeholderTextColor={theme.textSecondary}
                   autoCapitalize="words"
-                  style={[styles.memberInput, { color: theme.text, backgroundColor: screenBg }]}
+                  style={[
+                    styles.memberInput,
+                    { color: theme.text, backgroundColor: screenBg },
+                    errors[`m${i}Name`] && styles.inputError,
+                  ]}
                 />
+                <FieldError message={errors[`m${i}Name`]} />
                 <View style={styles.memberRow}>
                   <TextInput
                     value={m.mobile}
-                    onChangeText={(v) => patchMember(i, { mobile: v.replace(/[^\d]/g, '') })}
-                    placeholder="Number"
+                    onChangeText={(v) => {
+                      patchMember(i, { mobile: asMobile(v) });
+                      clear(`m${i}Mobile`);
+                    }}
+                    placeholder="10-digit number"
                     placeholderTextColor={theme.textSecondary}
                     keyboardType="number-pad"
-                    maxLength={15}
+                    maxLength={MOBILE_DIGITS}
                     style={[
                       styles.memberInput,
                       { flex: 1, color: theme.text, backgroundColor: screenBg },
+                      errors[`m${i}Mobile`] && styles.inputError,
                     ]}
                   />
                   <TextInput
                     value={m.designation}
-                    onChangeText={(v) => patchMember(i, { designation: v })}
+                    onChangeText={(v) => patchMember(i, { designation: asShortText(v) })}
+                    maxLength={LIMITS.shortText}
                     placeholder="Designation"
                     placeholderTextColor={theme.textSecondary}
                     style={[
@@ -645,6 +710,7 @@ export default function OnboardFpoScreen() {
                     ]}
                   />
                 </View>
+                <FieldError message={errors[`m${i}Mobile`]} />
               </View>
             ))}
             <Pressable
@@ -696,15 +762,19 @@ export default function OnboardFpoScreen() {
             </ThemedText>
             <TextInput
               value={farmerCount}
-              onChangeText={(v) => setFarmerCount(v.replace(/[^\d]/g, ''))}
+              onChangeText={(v) => {
+                setFarmerCount(asInteger(v, 6));
+                clear('farmerCount');
+              }}
               placeholder="e.g. 250"
               placeholderTextColor={theme.textSecondary}
               keyboardType="number-pad"
               maxLength={6}
               onFocus={() => setCountFocused(true)}
               onBlur={() => setCountFocused(false)}
-              style={field}
+              style={[...field, errors.farmerCount && styles.inputError]}
             />
+            <FieldError message={errors.farmerCount} />
             <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
               Whatever they tell you. It is not checked against anything.
             </ThemedText>
@@ -766,6 +836,7 @@ export default function OnboardFpoScreen() {
                 <TextInput
                   value={placeQuery}
                   onChangeText={setPlaceQuery}
+                  maxLength={LIMITS.shortText}
                   placeholder="Village, taluk or town"
                   placeholderTextColor={theme.textSecondary}
                   autoFocus
@@ -933,6 +1004,8 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.two,
   },
   error: { color: Brand.danger, marginTop: Spacing.three },
+  /** A field with something wrong in it: red outline to match the message under it. */
+  inputError: { borderWidth: 1, borderColor: Brand.danger },
   saveBtn: {
     backgroundColor: GREEN,
     borderRadius: Spacing.three,

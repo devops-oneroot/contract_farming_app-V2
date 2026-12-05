@@ -25,9 +25,11 @@ import { ScreenHeader } from '@/components/screen-header';
 import { ThemedText } from '@/components/themed-text';
 import { Brand, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { api, defaultPasswordFor, isSenior, type AccountRole } from '@/lib/api';
+import { asMobile, asName, LIMITS, mobileError, mobileHint, nameError } from '@/lib/validation';
 
 type Field = 'name' | 'mobile' | 'password';
 
@@ -58,22 +60,25 @@ export default function CreateAccountScreen() {
   const [role, setRole] = useState<AccountRole>('agronomist');
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
+  const [mobileBlurred, setMobileBlurred] = useState(false);
   const [useDefaultPw, setUseDefaultPw] = useState(true);
   const [customPw, setCustomPw] = useState('');
   const password = useDefaultPw ? defaultPasswordFor(mobile) : customPw;
   const [submitting, setSubmitting] = useState(false);
+  // Server / network problems that are not about one field.
   const [error, setError] = useState<string | null>(null);
-  const [errorField, setErrorField] = useState<Field | null>(null);
+  // What is wrong with each field, shown in red under it.
+  const { errors, check, clear, set } = useFieldErrors<Field>();
   const phoneRef = useRef<RNTextInput>(null);
   const passwordRef = useRef<RNTextInput>(null);
 
-  const fail = (msg: string, field: Field | null = null) => {
-    setError(msg);
-    setErrorField(field);
-  };
-  const clearError = () => {
-    setError(null);
-    setErrorField(null);
+  /** Only a typed password can be wrong: the default one is always Oneroot@ + the number. */
+  const customPasswordError = () => {
+    if (useDefaultPw) return null;
+    if (!customPw) return 'Enter a password.';
+    if (/\s/.test(customPw)) return 'Password cannot contain spaces.';
+    if (customPw.length < MIN_PASSWORD) return `Password must be at least ${MIN_PASSWORD} characters.`;
+    return null;
   };
 
   const reset = () => {
@@ -85,10 +90,13 @@ export default function CreateAccountScreen() {
   };
 
   const onSubmit = async () => {
-    clearError();
-    if (!name.trim()) return fail('Please enter their name.', 'name');
-    if (!/^\d{10}$/.test(mobile)) return fail('Enter a 10-digit mobile number.', 'mobile');
-    if (password.length < MIN_PASSWORD) return fail(`Password must be at least ${MIN_PASSWORD} characters.`, 'password');
+    setError(null);
+    const ok = check({
+      name: nameError(name, { label: 'full name' }),
+      mobile: mobileError(mobile),
+      password: customPasswordError(),
+    });
+    if (!ok) return;
 
     setSubmitting(true);
     try {
@@ -110,7 +118,9 @@ export default function CreateAccountScreen() {
       );
     } catch (e: any) {
       const msg: string = e?.message || 'Could not create the account.';
-      fail(msg, /registered|mobile|number/i.test(msg) ? 'mobile' : /password/i.test(msg) ? 'password' : null);
+      if (/registered|mobile|number/i.test(msg)) set('mobile', msg);
+      else if (/password/i.test(msg)) set('password', msg);
+      else setError(msg);
     } finally {
       setSubmitting(false);
     }
@@ -162,14 +172,15 @@ export default function CreateAccountScreen() {
               icon="person-outline"
               value={name}
               onChangeText={(t) => {
-                setName(t);
-                if (errorField === 'name') clearError();
+                setName(asName(t));
+                clear('name');
               }}
               placeholder="Their full name"
               autoCapitalize="words"
+              maxLength={LIMITS.name}
               returnKeyType="next"
               onSubmitEditing={() => phoneRef.current?.focus()}
-              error={errorField === 'name'}
+              errorText={errors.name}
             />
 
             <AuthField
@@ -178,15 +189,16 @@ export default function CreateAccountScreen() {
               icon="call-outline"
               value={mobile}
               onChangeText={(t) => {
-                setMobile(t.replace(/[^\d]/g, '').slice(0, 10));
-                if (errorField === 'mobile') clearError();
+                setMobile(asMobile(t));
+                clear('mobile');
               }}
+              onBlur={() => setMobileBlurred(true)}
               placeholder="10-digit mobile number"
               keyboardType="phone-pad"
               maxLength={10}
               returnKeyType={useDefaultPw ? 'done' : 'next'}
               onSubmitEditing={() => !useDefaultPw && passwordRef.current?.focus()}
-              error={errorField === 'mobile'}
+              errorText={errors.mobile ?? mobileHint(mobile, mobileBlurred)}
             />
 
             <AuthCheckbox
@@ -194,7 +206,7 @@ export default function CreateAccountScreen() {
               onChange={(next) => {
                 setUseDefaultPw(next);
                 setCustomPw('');
-                if (errorField === 'password') clearError();
+                clear('password');
                 if (!next) setTimeout(() => passwordRef.current?.focus(), 50);
               }}
               label="Use default password"
@@ -210,7 +222,7 @@ export default function CreateAccountScreen() {
                 placeholder="Oneroot@ + their mobile number"
                 editable={false}
                 selectTextOnFocus
-                error={errorField === 'password'}
+                errorText={errors.password}
                 hint="Share this with them. They use it to sign in."
               />
             ) : (
@@ -222,13 +234,13 @@ export default function CreateAccountScreen() {
                 icon="lock-closed-outline"
                 value={customPw}
                 onChangeText={(t) => {
-                  setCustomPw(t);
-                  if (errorField === 'password') clearError();
+                  setCustomPw(t.replace(/\s/g, ''));
+                  clear('password');
                 }}
                 placeholder={`${MIN_PASSWORD} to ${MAX_PASSWORD} characters`}
                 maxLength={MAX_PASSWORD}
                 returnKeyType="done"
-                error={errorField === 'password'}
+                errorText={errors.password}
               />
             )}
 

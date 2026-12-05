@@ -25,6 +25,7 @@ import { useAuth } from '@/context/auth';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { api, Product, VerifyStatus } from '@/lib/api';
+import { LIMITS, asNote } from '@/lib/validation';
 
 const GREEN = Brand.primary;
 const RED = Brand.danger;
@@ -292,7 +293,8 @@ export default function AgronomistVerifyScreen() {
             </ThemedText>
             <TextInput
               value={note}
-              onChangeText={setNote}
+              onChangeText={(v) => setNote(asNote(v, LIMITS.note))}
+              maxLength={LIMITS.note}
               placeholder="Anything the admin should know"
               placeholderTextColor={theme.textSecondary}
               multiline

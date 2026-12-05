@@ -13,8 +13,11 @@ import { Alert, Linking, Pressable, StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { Brand, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { SPEECH_PRESET } from '@/lib/onboarding-recorder';
-import { audioModeKeepingSession } from '@/lib/session-audio';
+import {
+  isOnboardingRecordingInBackground,
+  SPEECH_PRESET,
+  useOnboardingRecordingInBackground,
+} from '@/lib/onboarding-recorder';
 
 export type VoiceNote = { uri: string; seconds: number };
 
@@ -82,6 +85,7 @@ export function VoiceNoteRecorder({
   const recorder = useAudioRecorder(SPEECH_PRESET);
   const state = useAudioRecorderState(recorder, 250);
   const [starting, setStarting] = useState(false);
+  const busyInBackground = useOnboardingRecordingInBackground();
   // stop() on an idle recorder throws on Android.
   const started = useRef(false);
   const seconds = Math.floor((state.durationMillis ?? 0) / 1000);
@@ -104,7 +108,10 @@ export function VoiceNoteRecorder({
         );
         return;
       }
-      await setAudioModeAsync(audioModeKeepingSession({ allowsRecording: true, playsInSilentMode: true }));
+      // An onboarding recording is still running in the background: it has the
+      // microphone (the button is disabled meanwhile; this is the backstop).
+      if (isOnboardingRecordingInBackground()) return;
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await recorder.prepareToRecordAsync();
       recorder.record();
       started.current = true;
@@ -126,7 +133,7 @@ export function VoiceNoteRecorder({
       Alert.alert('Could not record', 'The recording could not be saved. Please try again.');
     }
     // Recording mode routes playback to the earpiece on iOS; leave it for review.
-    await setAudioModeAsync(audioModeKeepingSession({ allowsRecording: false, playsInSilentMode: true })).catch(() => {});
+    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
   };
 
   // A note that runs on is stopped and kept, not lost.
@@ -163,20 +170,30 @@ export function VoiceNoteRecorder({
   }
 
   const recording = state.isRecording;
+  // A saved farmer's onboarding recording is still running: it has the microphone.
+  const blocked = !recording && busyInBackground;
   return (
     <Pressable
       onPress={recording ? stop : start}
-      disabled={starting}
+      disabled={starting || blocked}
       style={[
         styles.recordBtn,
         recording
           ? { backgroundColor: Brand.danger, borderColor: Brand.danger }
-          : { backgroundColor: theme.backgroundElement, borderColor: Brand.primary },
-        { opacity: starting ? 0.6 : 1 },
+          : { backgroundColor: theme.backgroundElement, borderColor: blocked ? theme.textSecondary : Brand.primary },
+        { opacity: starting || blocked ? 0.6 : 1 },
       ]}>
-      <Ionicons name={recording ? 'stop' : 'mic'} size={20} color={recording ? '#fff' : Brand.primary} />
-      <ThemedText type="smallBold" style={{ color: recording ? '#fff' : Brand.primary }}>
-        {recording ? `Recording ${clock(seconds)} · tap to stop` : 'Record voice note'}
+      <Ionicons
+        name={recording ? 'stop' : blocked ? 'mic-off' : 'mic'}
+        size={20}
+        color={recording ? '#fff' : blocked ? theme.textSecondary : Brand.primary}
+      />
+      <ThemedText type="smallBold" style={{ color: recording ? '#fff' : blocked ? theme.textSecondary : Brand.primary }}>
+        {recording
+          ? `Recording ${clock(seconds)} · tap to stop`
+          : blocked
+            ? 'Recording already in background'
+            : 'Record voice note'}
       </ThemedText>
     </Pressable>
   );

@@ -25,6 +25,22 @@ import { Brand, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
 import { useTheme } from '@/hooks/use-theme';
 import { api, CatalogCrop, Crop, Enquiry, FarmingType, User } from '@/lib/api';
+import {
+  asDecimal,
+  asMobile,
+  asName,
+  asNote,
+  asShortText,
+  LIMITS,
+  MOBILE_DIGITS,
+  mobileError,
+  mobileHint,
+  nameError,
+  numberError,
+  textError,
+} from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 import { blankEnquiry, EnquiryFields, enquiryChanged, enquiryOf } from '@/components/enquiry-fields';
 
 const GREEN = Brand.primary;
@@ -110,6 +126,7 @@ export default function EditFarmerScreen() {
   // Farmer details
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
+  const [mobileBlurred, setMobileBlurred] = useState(false);
   /**
    * A newly taken photo, held locally until Save. Null means "leave whatever
    * they already have alone" — never "they have none", which is
@@ -162,9 +179,23 @@ export default function EditFarmerScreen() {
     })();
   }, [farmerId]);
 
-  const patchDraft = useCallback((i: number, patch: Partial<CropDraft>) => {
-    setDrafts((ds) => ds.map((d, k) => (k === i ? { ...d, ...patch } : d)));
-  }, []);
+  /**
+   * Field errors, shown in red under each field. Crop fields are keyed by the
+   * crop's position: crop0Area, crop1Dop...
+   */
+  const { errors, check, clear, setErrors } = useFieldErrors<string>();
+  const hasErrors = Object.values(errors).some(Boolean);
+
+  const patchDraft = useCallback(
+    (i: number, patch: Partial<CropDraft>) => {
+      setDrafts((ds) => ds.map((d, k) => (k === i ? { ...d, ...patch } : d)));
+      if ('name' in patch) clear(`crop${i}Name`);
+      if ('area' in patch) clear(`crop${i}Area`);
+      if ('dop' in patch) clear(`crop${i}Dop`);
+      if ('quantity' in patch) clear(`crop${i}Qty`);
+    },
+    [clear]
+  );
 
   /**
    * Shrink before keeping: a full-resolution phone photo is several megabytes,
@@ -213,24 +244,28 @@ export default function EditFarmerScreen() {
     // ---- validate before writing anything ----
     const nextName = name.trim();
     const nextMobile = mobile.trim();
-    if (!nextName) return Alert.alert('Name required', "Please enter the farmer's name.");
-    if (!/^\d{7,15}$/.test(nextMobile)) {
-      return Alert.alert('Check the number', 'Please enter a valid phone number.');
+    const checks: Record<string, string | null> = {
+      name: nameError(nextName, { label: "farmer's name" }),
+      // A number saved before the 10-digit rule is left alone until it is edited;
+      // a changed number must be a valid Indian mobile.
+      mobile: nextMobile === (farmer.mobile ?? '') ? null : mobileError(nextMobile),
+    };
+    for (const [key, label] of [
+      ['village', 'village'],
+      ['taluk', 'taluk'],
+      ['district', 'district'],
+      ['state', 'state'],
+    ] as const) {
+      checks[key] = textError(address[key] ?? '', { required: false, label: `the ${label}` });
     }
     for (const [i, d] of drafts.entries()) {
-      const label = d.name || `Crop ${i + 1}`;
-      if (!d.name.trim()) return Alert.alert('Crop missing', `Please choose a crop for ${label}.`);
-      if (!(Number(d.area) > 0)) {
-        return Alert.alert('Check the area', `${label}: area must be a number greater than 0.`);
-      }
+      checks[`crop${i}Name`] = d.name.trim() ? null : 'Choose a crop.';
+      checks[`crop${i}Area`] = numberError(d.area, { label: 'area (acres)', max: 10000 });
       // Mandatory for every crop - an older crop saved without one has to get it now.
-      if (!d.dop) {
-        return Alert.alert('Planting date missing', `${label}: please select the date of planting (D.O.P).`);
-      }
-      if (d.quantity.trim() && !(Number(d.quantity) >= 0)) {
-        return Alert.alert('Check the yield', `${label}: expected yield must be a number.`);
-      }
+      checks[`crop${i}Dop`] = d.dop ? null : 'Select the date of planting (D.O.P).';
+      checks[`crop${i}Qty`] = numberError(d.quantity, { required: false, allowZero: true, label: 'expected yield' });
     }
+    if (!check(checks)) return;
 
     const farmerBody: Parameters<typeof api.updateFarmerByAgronomist>[2] = {};
     if (nextName !== (farmer.name ?? '')) farmerBody.name = nextName;
@@ -424,24 +459,39 @@ export default function EditFarmerScreen() {
               </ThemedText>
               <TextInput
                 value={name}
-                onChangeText={setName}
+                onChangeText={(v) => {
+                  setName(asName(v));
+                  clear('name');
+                }}
+                maxLength={LIMITS.name}
                 placeholder="Farmer's name"
                 placeholderTextColor={theme.textSecondary}
                 autoCapitalize="words"
                 style={field}
               />
+              <FieldError message={errors.name} />
 
               <ThemedText type="small" themeColor="textSecondary" style={styles.label}>
                 Mobile number
               </ThemedText>
               <TextInput
                 value={mobile}
-                onChangeText={(v) => setMobile(v.replace(/[^\d]/g, ''))}
+                onChangeText={(v) => {
+                  setMobile(asMobile(v));
+                  clear('mobile');
+                }}
+                onBlur={() => setMobileBlurred(true)}
                 placeholder="10-digit number"
                 placeholderTextColor={theme.textSecondary}
                 keyboardType="number-pad"
-                maxLength={15}
+                maxLength={MOBILE_DIGITS}
                 style={field}
+              />
+              <FieldError
+                message={
+                  errors.mobile ??
+                  (mobile.trim() === (farmer?.mobile ?? '') ? null : mobileHint(mobile, mobileBlurred))
+                }
               />
               {mobile.trim() !== (farmer?.mobile ?? '') ? (
                 <View style={styles.warnRow}>
@@ -463,15 +513,21 @@ export default function EditFarmerScreen() {
                   ['state', 'State'],
                 ] as const
               ).map(([key, label]) => (
-                <TextInput
-                  key={key}
-                  value={address[key]}
-                  onChangeText={(v) => setAddress((p) => ({ ...p, [key]: v }))}
-                  placeholder={label}
-                  placeholderTextColor={theme.textSecondary}
-                  autoCapitalize="words"
-                  style={field}
-                />
+                <View key={key}>
+                  <TextInput
+                    value={address[key]}
+                    onChangeText={(v) => {
+                      setAddress((p) => ({ ...p, [key]: asShortText(v) }));
+                      clear(key);
+                    }}
+                    maxLength={LIMITS.shortText}
+                    placeholder={label}
+                    placeholderTextColor={theme.textSecondary}
+                    autoCapitalize="words"
+                    style={field}
+                  />
+                  <FieldError message={errors[key]} />
+                </View>
               ))}
               <ThemedText type="small" themeColor="textSecondary" style={styles.hint}>
                 Filled in from the farm boundary. Anything typed here is kept.
@@ -523,7 +579,11 @@ export default function EditFarmerScreen() {
                         removing a real one is a separate, deliberate action. */}
                     {!d._id ? (
                       <Pressable
-                        onPress={() => setDrafts((ds) => ds.filter((_, k) => k !== i))}
+                        onPress={() => {
+                          setDrafts((ds) => ds.filter((_, k) => k !== i));
+                          // Crop errors are keyed by position, which just shifted.
+                          setErrors({});
+                        }}
                         hitSlop={8}>
                         <Ionicons name="close-circle" size={20} color={theme.textSecondary} />
                       </Pressable>
@@ -569,13 +629,15 @@ export default function EditFarmerScreen() {
                       </ThemedText>
                     </View>
                   )}
+                  <FieldError message={errors[`crop${i}Name`]} />
 
                   <ThemedText type="small" themeColor="textSecondary" style={styles.label}>
                     Variety
                   </ThemedText>
                   <TextInput
                     value={d.variety}
-                    onChangeText={(v) => patchDraft(i, { variety: v })}
+                    onChangeText={(v) => patchDraft(i, { variety: asShortText(v) })}
+                    maxLength={LIMITS.shortText}
                     placeholder="Variety (optional)"
                     placeholderTextColor={theme.textSecondary}
                     style={field}
@@ -586,12 +648,13 @@ export default function EditFarmerScreen() {
                   </ThemedText>
                   <TextInput
                     value={d.area}
-                    onChangeText={(v) => patchDraft(i, { area: v })}
+                    onChangeText={(v) => patchDraft(i, { area: asDecimal(v, { int: 5, dp: 2 }) })}
                     keyboardType="decimal-pad"
                     placeholder="e.g. 2.5"
                     placeholderTextColor={theme.textSecondary}
                     style={cardField}
                   />
+                  <FieldError message={errors[`crop${i}Area`]} />
 
                   <ThemedText type="small" themeColor="textSecondary" style={styles.label}>
                     Farming type
@@ -634,6 +697,7 @@ export default function EditFarmerScreen() {
                         </ThemedText>
                         <Ionicons name="calendar-outline" size={18} color={theme.textSecondary} />
                       </Pressable>
+                      <FieldError message={errors[`crop${i}Dop`]} />
                       {dateFor === i ? (
                         <DateTimePicker
                           value={d.dop ?? new Date()}
@@ -658,7 +722,7 @@ export default function EditFarmerScreen() {
                   <View style={styles.qtyRow}>
                     <TextInput
                       value={d.quantity}
-                      onChangeText={(v) => patchDraft(i, { quantity: v })}
+                      onChangeText={(v) => patchDraft(i, { quantity: asDecimal(v, { int: 7, dp: 2 }) })}
                       keyboardType="decimal-pad"
                       placeholder="e.g. 1200"
                       placeholderTextColor={theme.textSecondary}
@@ -688,13 +752,15 @@ export default function EditFarmerScreen() {
                       })}
                     </View>
                   </View>
+                  <FieldError message={errors[`crop${i}Qty`]} />
 
                   <ThemedText type="small" themeColor="textSecondary" style={styles.label}>
                     Notes (optional)
                   </ThemedText>
                   <TextInput
                     value={d.notes}
-                    onChangeText={(v) => patchDraft(i, { notes: v })}
+                    onChangeText={(v) => patchDraft(i, { notes: asNote(v) })}
+                    maxLength={LIMITS.note}
                     placeholder="Anything worth remembering about this plot"
                     placeholderTextColor={theme.textSecondary}
                     multiline
@@ -712,6 +778,7 @@ export default function EditFarmerScreen() {
                 </ThemedText>
               </Pressable>
 
+              {hasErrors ? <FieldError message="Fix the fields marked in red above." /> : null}
               <Pressable
                 onPress={saveAll}
                 disabled={saving}

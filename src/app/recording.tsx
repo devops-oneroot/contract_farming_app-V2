@@ -30,7 +30,10 @@ import { useRecordingSession } from '@/context/recording';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { api, type Farmer, type RecordingReason } from '@/lib/api';
-import { fileMeta } from '@/lib/onboarding-recorder';
+import { fileMeta, useOnboardingRecordingInBackground } from '@/lib/onboarding-recorder';
+import { asNote } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 
 /** Bars in the live level meter. */
 const BARS = 36;
@@ -71,6 +74,7 @@ const level = (db?: number) => (db == null ? 0 : Math.max(0, Math.min(1, (db + 6
  */
 export default function RecordingScreen() {
   const theme = useTheme();
+  const { errors, check, clear } = useFieldErrors<'reason'>();
   const scheme = useColorScheme();
   const router = useRouter();
   const navigation = useNavigation();
@@ -78,6 +82,7 @@ export default function RecordingScreen() {
   const screenBg = scheme === 'dark' ? theme.background : Brand.surface;
 
   const session = useRecordingSession();
+  const busyInBackground = useOnboardingRecordingInBackground();
   const rec = useAudioRecorderState(session.recorder, 100);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -192,10 +197,7 @@ export default function RecordingScreen() {
 
   const save = async () => {
     if (!uri) return;
-    if (!reason) {
-      setError('Choose a reason for this recording');
-      return;
-    }
+    if (!check({ reason: reason ? null : 'Choose a reason for this recording.' }) || !reason) return;
     if (!user?._id) {
       setError('Sign in again to save recordings');
       return;
@@ -310,14 +312,21 @@ export default function RecordingScreen() {
               {/* Controls */}
               {phase === 'idle' && (
                 <View style={styles.controls}>
+                  {/* A saved farmer's onboarding recording still has the microphone. */}
                   <Pressable
                     onPress={start}
-                    accessibilityLabel="Start recording"
-                    style={({ pressed }) => [styles.bigBtn, { backgroundColor: Brand.danger }, pressed && styles.pressed]}>
-                    <Ionicons name="mic" size={34} color="#fff" />
+                    disabled={busyInBackground}
+                    accessibilityLabel={busyInBackground ? 'Recording already in background' : 'Start recording'}
+                    style={({ pressed }) => [
+                      styles.bigBtn,
+                      { backgroundColor: busyInBackground ? theme.textSecondary : Brand.danger },
+                      busyInBackground && { opacity: 0.5 },
+                      pressed && styles.pressed,
+                    ]}>
+                    <Ionicons name={busyInBackground ? 'mic-off' : 'mic'} size={34} color="#fff" />
                   </Pressable>
                   <ThemedText type="small" themeColor="textSecondary">
-                    Tap to start recording
+                    {busyInBackground ? 'Recording already in background' : 'Tap to start recording'}
                   </ThemedText>
                 </View>
               )}
@@ -399,9 +408,10 @@ export default function RecordingScreen() {
                     icon={reason ? REASON_ICON[reason.key] ?? 'pricetag-outline' : 'pricetag-outline'}
                     value={reason?.label}
                     placeholder="Choose a reason"
-                    invalid={!!error && !reason}
+                    invalid={!!errors.reason}
                     onPress={() => setPicker('reason')}
                   />
+                  <FieldError message={errors.reason} />
                 </Field>
 
                 <Field label="Farmer" hint="Optional">
@@ -417,7 +427,7 @@ export default function RecordingScreen() {
                 <Field label="Note" hint="Optional">
                   <TextInput
                     value={note}
-                    onChangeText={setNote}
+                    onChangeText={(v) => setNote(asNote(v, 2000))}
                     placeholder="Anything to remember about this recording"
                     placeholderTextColor={theme.textSecondary}
                     multiline
@@ -473,6 +483,7 @@ export default function RecordingScreen() {
         selected={reason?.key}
         onPick={(r) => {
           setReason(r);
+          clear('reason');
           setError(null);
           setPicker(null);
         }}

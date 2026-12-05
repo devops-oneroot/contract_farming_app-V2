@@ -37,6 +37,9 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
 import { useTheme } from '@/hooks/use-theme';
 import { api, Crop, PaymentMethod, Product, ProductSale } from '@/lib/api';
+import { asDecimal, asNote, LIMITS } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 
 /** The company's UPI QR (Axis Bank, ONE ROOT.FARM), shown when the buyer pays by UPI. */
 const UPI_QR = require('@/assets/images/brand/upi-qr.jpeg');
@@ -602,11 +605,16 @@ export default function GiveProductScreen() {
       return { ...c, [p._id]: { ...c[p._id], qty } };
     });
 
+  // Amounts: digits and one decimal point, two places at most. A percent
+  // discount can never need more than three whole digits.
   const setDiscount = (id: string, discount: string) =>
-    setCart((c) => ({ ...c, [id]: { ...c[id], discount } }));
+    setCart((c) => ({
+      ...c,
+      [id]: { ...c[id], discount: asDecimal(discount, { int: c[id]?.discountType === 'pct' ? 3 : 7, dp: 2 }) },
+    }));
 
   const setLandingRate = (id: string, landingRate: string) =>
-    setCart((c) => ({ ...c, [id]: { ...c[id], landingRate } }));
+    setCart((c) => ({ ...c, [id]: { ...c[id], landingRate: asDecimal(landingRate, { int: 7, dp: 2 }) } }));
 
   /**
    * Switching between rupees and percent keeps the number typed. Clearing it
@@ -641,6 +649,13 @@ export default function GiveProductScreen() {
 
   const save = async () => {
     if (!user || !buyerId) return;
+    // The two single fields on the confirm step: shown in red under each.
+    const fieldsOk = checkFields({
+      paymentMethod: paymentMethod ? null : 'Choose how the buyer paid: Cash or UPI.',
+      // Asked for, never assumed. Defaulting to today would quietly file the
+      // backlog on the day it was typed, which is the very thing this is for.
+      soldAt: backdating && !soldAt ? 'Pick the day this sale happened.' : null,
+    });
     if (inCart.length === 0) {
       setError('Add at least one product.');
       return;
@@ -649,8 +664,8 @@ export default function GiveProductScreen() {
       setError('Check the prices — they must be numbers and cannot be negative.');
       return;
     }
-    if (!paymentMethod) {
-      setError('Choose how the buyer paid: Cash or UPI.');
+    if (!fieldsOk || !paymentMethod) {
+      setError('Fix the fields marked in red.');
       return;
     }
     if (missingPhotos.length) {
@@ -659,12 +674,6 @@ export default function GiveProductScreen() {
           .map((p) => (p.variantId ? `${p.name} ${p.unit}` : p.name))
           .join(', ')}.`
       );
-      return;
-    }
-    // Asked for, never assumed. Defaulting to today would quietly file the
-    // backlog on the day it was typed, which is the very thing this is for.
-    if (backdating && !soldAt) {
-      setError('Pick the day this sale happened.');
       return;
     }
     setSaving(true);
@@ -806,6 +815,9 @@ export default function GiveProductScreen() {
    * not obvious from the screen, and an agent who scrolls past it while
    * picking products should meet it again before saving.
    */
+  const { errors: fieldErrors, check: checkFields, clear: clearField } =
+    useFieldErrors<'paymentMethod' | 'soldAt'>();
+
   const dateRow = backdating ? (
     <View style={{ gap: Spacing.two }}>
       <Pressable
@@ -828,6 +840,7 @@ export default function GiveProductScreen() {
         </View>
         <Ionicons name="chevron-forward" size={18} color={theme.textSecondary} />
       </Pressable>
+      <FieldError message={fieldErrors.soldAt} />
 
       {datePicker && (
         <DateTimePicker
@@ -839,7 +852,10 @@ export default function GiveProductScreen() {
           minimumDate={new Date(Date.now() - 730 * 24 * 60 * 60 * 1000)}
           onChange={(event, selected) => {
             if (Platform.OS !== 'ios') setDatePicker(false);
-            if (event.type === 'set' && selected) setSoldAt(selected);
+            if (event.type === 'set' && selected) {
+              setSoldAt(selected);
+              clearField('soldAt');
+            }
           }}
         />
       )}
@@ -1558,7 +1574,7 @@ export default function GiveProductScreen() {
                       </ThemedText>
                       <TextInput
                         value={otherCharges}
-                        onChangeText={setOtherCharges}
+                        onChangeText={(v) => setOtherCharges(asDecimal(v, { int: 7, dp: 2 }))}
                         keyboardType="decimal-pad"
                         placeholder="0"
                         placeholderTextColor={theme.textSecondary}
@@ -1625,7 +1641,9 @@ export default function GiveProductScreen() {
                       </ThemedText>
                       <TextInput
                         value={saleDiscount}
-                        onChangeText={setSaleDiscount}
+                        onChangeText={(v) =>
+                          setSaleDiscount(asDecimal(v, { int: saleDiscountType === 'pct' ? 3 : 7, dp: 2 }))
+                        }
                         keyboardType="decimal-pad"
                         placeholder="0"
                         placeholderTextColor={theme.textSecondary}
@@ -1750,6 +1768,7 @@ export default function GiveProductScreen() {
                       accessibilityState={{ checked: on }}
                       onPress={() => {
                         setPaymentMethod(o.key);
+                        clearField('paymentMethod');
                         setError(null);
                         if (o.key === 'upi') setQrOpen(true);
                       }}
@@ -1768,6 +1787,7 @@ export default function GiveProductScreen() {
                   );
                 })}
               </View>
+              <FieldError message={fieldErrors.paymentMethod} />
               {paymentMethod === 'upi' && (
                 <Pressable onPress={() => setQrOpen(true)} style={styles.showQrBtn}>
                   <Ionicons name="qr-code" size={16} color={GREEN} />
@@ -1782,7 +1802,8 @@ export default function GiveProductScreen() {
               </ThemedText>
               <TextInput
                 value={notes}
-                onChangeText={setNotes}
+                onChangeText={(v) => setNotes(asNote(v))}
+                maxLength={LIMITS.note}
                 placeholder="Anything worth recording about this sale"
                 placeholderTextColor={theme.textSecondary}
                 multiline

@@ -31,6 +31,9 @@ import { useAuth } from '@/context/auth';
 import { useContentWidth } from '@/hooks/use-content-width';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
+import { asDecimal, asShortText, LIMITS, numberError } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 import {
   api,
   CatalogCrop,
@@ -236,7 +239,11 @@ function FarmerHome() {
   const catalogImage = (name: string) =>
     catalog.find((c) => c.name.toLowerCase() === name.toLowerCase())?.imageUrl;
 
+  const { errors: cropErrors, check: checkCrop, clear: clearCrop, setErrors: setCropErrors } =
+    useFieldErrors<'area' | 'dop'>();
+
   const openModal = () => {
+    setCropErrors({});
     setStep('select');
     setSelectedCrop(null);
     setVariety('');
@@ -255,10 +262,11 @@ function FarmerHome() {
 
   const saveCrop = async () => {
     if (!user || !selectedCrop) return;
-    if (!dop) {
-      setError('Date of Planting is required.');
-      return;
-    }
+    const ok = checkCrop({
+      area: numberError(area, { required: false, label: 'area (acres)', max: 10000 }),
+      dop: dop ? null : 'Date of Planting is required.',
+    });
+    if (!ok || !dop) return;
     setSaving(true);
     setError(null);
     try {
@@ -285,7 +293,10 @@ function FarmerHome() {
   const onDateChange = (event: { type: string }, selected?: Date) => {
     // On Android the picker is a dialog and must be dismissed after interaction.
     if (Platform.OS !== 'ios') setShowDatePicker(false);
-    if (event.type === 'set' && selected) setDop(selected);
+    if (event.type === 'set' && selected) {
+      setDop(selected);
+      clearCrop('dop');
+    }
   };
 
   return (
@@ -575,7 +586,8 @@ function FarmerHome() {
                 ) : (
                   <TextInput
                     value={variety}
-                    onChangeText={setVariety}
+                    onChangeText={(v) => setVariety(asShortText(v))}
+                    maxLength={LIMITS.shortText}
                     placeholder="e.g. Salem (optional)"
                     placeholderTextColor={theme.textSecondary}
                     style={[styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }]}
@@ -588,12 +600,16 @@ function FarmerHome() {
                 </ThemedText>
                 <TextInput
                   value={area}
-                  onChangeText={setArea}
-                  keyboardType="numeric"
+                  onChangeText={(v) => {
+                    setArea(asDecimal(v, { int: 5, dp: 2 }));
+                    clearCrop('area');
+                  }}
+                  keyboardType="decimal-pad"
                   placeholder="e.g. 5"
                   placeholderTextColor={theme.textSecondary}
                   style={[styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }]}
                 />
+                <FieldError message={cropErrors.area} />
 
                 {/* D.O.P — mandatory */}
                 <ThemedText type="small" themeColor="textSecondary" style={styles.fieldLabel}>
@@ -606,6 +622,7 @@ function FarmerHome() {
                     {dop ? formatDate(dop) : '📅 Select date (required)'}
                   </ThemedText>
                 </Pressable>
+                <FieldError message={cropErrors.dop} />
 
                 {showDatePicker && (
                   <DateTimePicker

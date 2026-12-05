@@ -85,7 +85,7 @@ export function AppSplash({ ready }: { ready: boolean }) {
   );
 }
 
-/** "Version 1.0.1 · 17 Nov 2026": the version with the date of the code now running. */
+/** "Version 1.0.1 · 4 Dec 11:12 AM": the version with the date and time of the code now running. */
 function versionLine() {
   const date = lastUpdatedDate();
   return `Version ${appVersion}${date ? ` · ${date}` : ''}`;

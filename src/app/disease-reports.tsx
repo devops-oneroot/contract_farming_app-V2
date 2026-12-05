@@ -29,6 +29,9 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
 import { useTheme } from '@/hooks/use-theme';
 import { api, DiseaseReport, isSenior } from '@/lib/api';
+import { LIMITS, asNote } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 
 const GREEN = Brand.primary;
 const AMBER = Brand.accent;
@@ -49,6 +52,7 @@ function ago(s: string) {
  */
 export default function DiseaseReportsScreen() {
   const theme = useTheme();
+  const { errors, check, clear } = useFieldErrors<'advice'>();
   const scheme = useColorScheme();
   const router = useRouter();
   const { user } = useAuth();
@@ -93,10 +97,7 @@ export default function DiseaseReportsScreen() {
 
   const sendAdvice = async () => {
     if (!user || !answering) return;
-    if (!advice.trim()) {
-      Alert.alert('Write your advice', 'Tell the agent what to do about this crop.');
-      return;
-    }
+    if (!check({ advice: advice.trim() ? null : 'Write your advice: tell the agent what to do about this crop.' })) return;
     setSending(true);
     try {
       await api.replyToDiseaseReport(answering._id, user._id, advice.trim());
@@ -282,13 +283,18 @@ export default function DiseaseReportsScreen() {
               </ThemedText>
               <TextInput
                 value={advice}
-                onChangeText={setAdvice}
+                onChangeText={(v) => {
+                  setAdvice(asNote(v, LIMITS.note));
+                  clear('advice');
+                }}
+                maxLength={LIMITS.note}
                 placeholder="What should they do? Name the product, dose and timing."
                 placeholderTextColor={theme.textSecondary}
                 multiline
                 autoFocus
                 style={[styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }]}
               />
+              <FieldError message={errors.advice} />
               <Pressable
                 onPress={sendAdvice}
                 disabled={sending}

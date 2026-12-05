@@ -29,6 +29,9 @@ import { useAuth } from '@/context/auth';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { api, Role } from '@/lib/api';
+import { asMobile, asName, LIMITS, MOBILE_DIGITS, mobileError, mobileHint, nameError } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 import { confirmAction } from '@/lib/confirm';
 import { PHOTO_CREDITS } from '@/constants/photos';
 import { appVersion, lastUpdatedDate, versionWithDate } from '@/lib/app-version';
@@ -168,19 +171,25 @@ export default function ProfileScreen() {
   const [editMobile, setEditMobile] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const { errors: editErrors, check: checkEdit, clear: clearEdit, setErrors: setEditErrors } =
+    useFieldErrors<'name' | 'mobile'>();
+
   const openEdit = () => {
     setEditName(user?.name ?? '');
     setEditMobile(user?.mobile ?? '');
+    setEditErrors({});
     setEditOpen(true);
   };
 
   const saveEdit = async () => {
-    if (!user || !editName.trim()) return;
+    if (!user) return;
     const mobile = editMobile.trim();
-    if (!/^\d{7,15}$/.test(mobile)) {
-      Alert.alert('Invalid number', 'Please enter a valid phone number.');
-      return;
-    }
+    const ok = checkEdit({
+      name: nameError(editName),
+      // An unchanged number is left alone, even one saved before the 10-digit rule.
+      mobile: mobile === user.mobile ? null : mobileError(mobile),
+    });
+    if (!ok) return;
     setSavingEdit(true);
     try {
       const updated = await api.updateProfile(user._id, {
@@ -388,23 +397,34 @@ export default function ProfileScreen() {
               </ThemedText>
               <TextInput
                 value={editName}
-                onChangeText={setEditName}
+                onChangeText={(v) => {
+                  setEditName(asName(v));
+                  clearEdit('name');
+                }}
+                maxLength={LIMITS.name}
                 placeholder="Your name"
                 placeholderTextColor={theme.textSecondary}
                 autoFocus
                 style={[styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }]}
               />
+              <FieldError message={editErrors.name} />
               <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: Spacing.three }}>
                 Mobile
               </ThemedText>
               <TextInput
                 value={editMobile}
-                onChangeText={setEditMobile}
-                placeholder="Mobile number"
+                onChangeText={(v) => {
+                  setEditMobile(asMobile(v));
+                  clearEdit('mobile');
+                }}
+                placeholder="10-digit mobile number"
                 placeholderTextColor={theme.textSecondary}
                 keyboardType="phone-pad"
-                maxLength={15}
+                maxLength={MOBILE_DIGITS}
                 style={[styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }]}
+              />
+              <FieldError
+                message={editErrors.mobile ?? (editMobile === user?.mobile ? null : mobileHint(editMobile))}
               />
               <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: Spacing.two }}>
                 This is your login — sign in with the new number next time.

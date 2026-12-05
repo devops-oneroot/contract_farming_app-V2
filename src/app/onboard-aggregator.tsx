@@ -18,8 +18,22 @@ import { ThemedText } from '@/components/themed-text';
 import { Brand, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 import { useTheme } from '@/hooks/use-theme';
 import { api } from '@/lib/api';
+import {
+  asMobile,
+  asName,
+  asNote,
+  asShortText,
+  LIMITS,
+  MOBILE_DIGITS,
+  mobileError,
+  mobileHint,
+  nameError,
+  textError,
+} from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
 
 // Aggregators are the buyer/market side of the app, not crops — terracotta.
 const CLAY = Brand.secondary;
@@ -35,17 +49,24 @@ export default function OnboardAggregatorScreen() {
 
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
+  const [mobileBlurred, setMobileBlurred] = useState(false);
   const [company, setCompany] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  // Server / network problems that are not about one field.
   const [error, setError] = useState<string | null>(null);
+  // What is wrong with each field, shown in red under it.
+  const { errors, check, clear, set } = useFieldErrors<'name' | 'mobile' | 'company'>();
 
   const save = async () => {
     if (!user) return;
-    if (!name.trim() || !mobile.trim()) {
-      setError('Name and mobile are required.');
-      return;
-    }
+    setError(null);
+    const ok = check({
+      name: nameError(name, { label: 'aggregator name' }),
+      mobile: mobileError(mobile),
+      company: textError(company, { required: false, label: 'the company name' }),
+    });
+    if (!ok) return;
     setSaving(true);
     setError(null);
     try {
@@ -58,13 +79,16 @@ export default function OnboardAggregatorScreen() {
       posthog?.capture('aggregator_onboarded', { has_company: !!company.trim() });
       router.back();
     } catch (e: any) {
-      setError(e?.message || 'Could not save aggregator.');
+      const msg: string = e?.message || 'Could not save aggregator.';
+      if (/mobile|number|registered/i.test(msg)) set('mobile', msg);
+      else setError(msg);
     } finally {
       setSaving(false);
     }
   };
 
   const inputStyle = [styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }];
+  const mobileMsg = errors.mobile ?? mobileHint(mobile, mobileBlurred);
 
   return (
     <View style={[styles.container, { backgroundColor: screenBg }]}>
@@ -81,41 +105,58 @@ export default function OnboardAggregatorScreen() {
             </ThemedText>
             <TextInput
               value={name}
-              onChangeText={setName}
+              onChangeText={(v) => {
+                setName(asName(v));
+                clear('name');
+              }}
+              maxLength={LIMITS.name}
               placeholder="Aggregator name"
               placeholderTextColor={theme.textSecondary}
-              style={inputStyle}
+              style={[inputStyle, errors.name && styles.inputError]}
             />
+            <FieldError message={errors.name} />
 
             <ThemedText type="small" themeColor="textSecondary" style={styles.fieldLabel}>
               Mobile <ThemedText style={{ color: '#e5484d' }}>*</ThemedText>
             </ThemedText>
             <TextInput
               value={mobile}
-              onChangeText={setMobile}
+              onChangeText={(v) => {
+                setMobile(asMobile(v));
+                clear('mobile');
+              }}
+              onBlur={() => setMobileBlurred(true)}
+              maxLength={MOBILE_DIGITS}
               keyboardType="phone-pad"
               placeholder="10-digit mobile"
               placeholderTextColor={theme.textSecondary}
-              style={inputStyle}
+              style={[inputStyle, !!mobileMsg && styles.inputError]}
             />
+            <FieldError message={mobileMsg} />
 
             <ThemedText type="small" themeColor="textSecondary" style={styles.fieldLabel}>
               Company (optional)
             </ThemedText>
             <TextInput
               value={company}
-              onChangeText={setCompany}
+              onChangeText={(v) => {
+                setCompany(asShortText(v));
+                clear('company');
+              }}
+              maxLength={LIMITS.shortText}
               placeholder="e.g. AgriTrade Pvt Ltd"
               placeholderTextColor={theme.textSecondary}
-              style={inputStyle}
+              style={[inputStyle, errors.company && styles.inputError]}
             />
+            <FieldError message={errors.company} />
 
             <ThemedText type="small" themeColor="textSecondary" style={styles.fieldLabel}>
               Notes (optional)
             </ThemedText>
             <TextInput
               value={notes}
-              onChangeText={setNotes}
+              onChangeText={(v) => setNotes(asNote(v))}
+              maxLength={LIMITS.note}
               placeholder="Anything to remember"
               placeholderTextColor={theme.textSecondary}
               multiline
@@ -152,6 +193,8 @@ const styles = StyleSheet.create({
     marginTop: Spacing.one,
   },
   error: { color: '#e5484d', marginTop: Spacing.two },
+  /** A field with something wrong in it: red outline to match the message under it. */
+  inputError: { borderWidth: 1, borderColor: '#e5484d' },
   saveBtn: {
     backgroundColor: CLAY,
     borderRadius: Spacing.three,

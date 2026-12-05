@@ -33,6 +33,9 @@ import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
 import { useTheme } from '@/hooks/use-theme';
 import { api, GeoPoint, User, VisitSource, visitSourceLabel, type Enquiry } from '@/lib/api';
 import { blankEnquiry, EnquiryFields, enquiryChanged, enquiryMissing } from '@/components/enquiry-fields';
+import { LIMITS, asNote } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 
 const GREEN = Brand.primary;
 
@@ -89,6 +92,7 @@ function navMapHtml(target: { lat: number; lng: number }, boundary: GeoPoint[]) 
 
 export default function VisitFarmerScreen() {
   const theme = useTheme();
+  const { errors, check, clear } = useFieldErrors<'remarks'>();
   const scheme = useColorScheme();
   const router = useRouter();
   const posthog = usePostHog();
@@ -239,8 +243,8 @@ export default function VisitFarmerScreen() {
       setError('Please take at least one photo as proof of visit.');
       return;
     }
-    if (!followUpNote.trim()) {
-      setError('Write your remarks — what came of this visit.');
+    if (!check({ remarks: followUpNote.trim() ? null : 'Write your remarks — what came of this visit.' })) {
+      setError(null);
       return;
     }
     const enquiryGap = enquiryMissing(enquiry);
@@ -481,7 +485,11 @@ export default function VisitFarmerScreen() {
             </ThemedText>
             <TextInput
               value={followUpNote}
-              onChangeText={setFollowUpNote}
+              onChangeText={(v) => {
+                setFollowUpNote(asNote(v, LIMITS.note));
+                clear('remarks');
+              }}
+              maxLength={LIMITS.note}
               placeholder="What did you find? Why come back?"
               placeholderTextColor={theme.textSecondary}
               multiline
@@ -497,6 +505,7 @@ export default function VisitFarmerScreen() {
                 },
               ]}
             />
+            <FieldError message={errors.remarks} />
 
             {/* Enquiry — same questions as onboarding. Mandatory. */}
             <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: Spacing.four }}>

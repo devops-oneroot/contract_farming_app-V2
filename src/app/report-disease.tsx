@@ -29,6 +29,9 @@ import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
 import { useTheme } from '@/hooks/use-theme';
 import { api, Crop } from '@/lib/api';
 import { fileMeta } from '@/lib/onboarding-recorder';
+import { LIMITS, asNote, asShortText } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 
 const GREEN = Brand.primary;
 const GREEN_SURFACE = Brand.surface;
@@ -53,6 +56,7 @@ async function shrink(uri: string) {
  */
 export default function ReportDiseaseScreen() {
   const theme = useTheme();
+  const { errors, check, clear } = useFieldErrors<'photos' | 'sentTo'>();
   const scheme = useColorScheme();
   const router = useRouter();
   const posthog = usePostHog();
@@ -134,10 +138,12 @@ export default function ReportDiseaseScreen() {
 
   const send = async () => {
     if (!user) return;
-    if (photos.length === 0) {
-      setError('Take at least one photo of the affected crop.');
-      return;
-    }
+    const ok = check({
+      photos: photos.length === 0 ? 'Take at least one photo of the affected crop.' : null,
+      // With no seniors at all, the line under the chips already says so.
+      sentTo: !sentToId && seniors.length > 0 ? 'Choose which senior agronomist should answer this.' : null,
+    });
+    if (!ok) return;
     /**
      * A named senior is required.
      *
@@ -264,7 +270,8 @@ export default function ReportDiseaseScreen() {
                 </ThemedText>
                 <TextInput
                   value={cropName}
-                  onChangeText={setCropName}
+                  onChangeText={(v) => setCropName(asShortText(v, LIMITS.shortText))}
+                  maxLength={LIMITS.shortText}
                   placeholder="e.g. Turmeric"
                   placeholderTextColor={theme.textSecondary}
                   style={[styles.nameInput, { color: theme.text, backgroundColor: theme.backgroundElement }]}
@@ -286,7 +293,10 @@ export default function ReportDiseaseScreen() {
                     // No toggle off. Tapping the chosen one again would leave
                     // the report addressed to nobody, which is the state this
                     // screen no longer has.
-                    onPress={() => setSentToId(s._id)}
+                    onPress={() => {
+                      setSentToId(s._id);
+                      clear('sentTo');
+                    }}
                     style={[styles.chip, { backgroundColor: on ? GREEN : theme.backgroundElement }]}>
                     <Ionicons
                       name={on ? 'checkmark-circle' : 'person-circle-outline'}
@@ -300,6 +310,7 @@ export default function ReportDiseaseScreen() {
                 );
               })}
             </View>
+            <FieldError message={errors.sentTo} />
             {seniors.length === 0 && (
               <ThemedText type="small" style={{ fontSize: 11, marginTop: Spacing.one, color: Brand.danger }}>
                 No senior agronomist has signed up yet, so there is nobody to send this to.
@@ -331,6 +342,7 @@ export default function ReportDiseaseScreen() {
                 </Pressable>
               )}
             </View>
+            <FieldError message={errors.photos} />
             <ThemedText type="small" themeColor="textSecondary" style={{ fontSize: 11, marginTop: Spacing.one }}>
               Close-ups of the affected leaves help most.
             </ThemedText>
@@ -340,7 +352,8 @@ export default function ReportDiseaseScreen() {
             </ThemedText>
             <TextInput
               value={note}
-              onChangeText={setNote}
+              onChangeText={(v) => setNote(asNote(v, LIMITS.note))}
+              maxLength={LIMITS.note}
               placeholder="e.g. Yellow spots spreading on lower leaves for 3 days"
               placeholderTextColor={theme.textSecondary}
               multiline
@@ -387,6 +400,7 @@ export default function ReportDiseaseScreen() {
         <CameraCapture
           onCapture={(uri) => {
             setPhotos((ps) => [...ps, uri]);
+            clear('photos');
             setCameraOpen(false);
           }}
           onClose={() => setCameraOpen(false)}

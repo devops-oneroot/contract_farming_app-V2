@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { useRouter } from 'expo-router';
 import { usePostHog } from 'posthog-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -27,6 +27,9 @@ import { useTheme } from '@/hooks/use-theme';
 import { DayWorkSheet } from '@/components/day-work-sheet';
 import { CameraCapture } from '@/components/camera-capture';
 import { api, DailyReport, DayReport, DayStats } from '@/lib/api';
+import { asDecimal, asNote, LIMITS } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 
 const GREEN = Brand.primary;
 const GREEN_SURFACE = Brand.surface;
@@ -59,12 +62,8 @@ const toBullets = (pts: string[]) =>
     .map((p) => `• ${p}`)
     .join('\n');
 
-/** A typed amount or reading: digits and one decimal point only. */
-const cleanNumber = (t: string) => {
-  const s = t.replace(/[^0-9.]/g, '');
-  const i = s.indexOf('.');
-  return i === -1 ? s : s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, '');
-};
+/** A typed amount or reading: digits and one decimal point only, 8 whole digits and 2 decimals at most. */
+const cleanNumber = (t: string) => asDecimal(t, { int: 8, dp: 2 });
 
 type WriteMode = 'para' | 'points';
 
@@ -87,9 +86,10 @@ const textToPoints = (t: string) => {
 const sameDay = (a: Date, b: Date) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
-type BillKind = 'food' | 'expense';
-/** How many bill photos each expense may carry (matches the server's limit). */
-const MAX_BILLS: Record<BillKind, number> = { food: 3, expense: 5 };
+/** Photos the report carries: food bills, other expense bills, and the stock in hand. */
+type BillKind = 'food' | 'expense' | 'stock';
+/** How many photos each may carry (matches the server's limit). */
+const MAX_BILLS: Record<BillKind, number> = { food: 3, expense: 5, stock: 5 };
 
 const ALREADY_REPORTED ='Already reported for today. You can submit again tomorrow.';
 
@@ -107,6 +107,10 @@ export default function DailyReportScreen() {
   const [reportPoints, setReportPoints] = useState<string[]>(['']);
   const [planPoints, setPlanPoints] = useState<string[]>(['']);
   const [reportText, setReportText] = useState('');
+  // Stock in hand: required, written as a paragraph or as points, with photos.
+  const [stockMode, setStockMode] = useState<WriteMode>('points');
+  const [stockPoints, setStockPoints] = useState<string[]>(['']);
+  const [stockText, setStockText] = useState('');
   const [planText, setPlanText] = useState('');
   const [foodExpense, setFoodExpense] = useState('');
   // Required: the cash the agent holds at the end of the day (0 when none).
@@ -115,8 +119,11 @@ export default function DailyReportScreen() {
   const [expectedExpensesTomorrow, setExpectedExpensesTomorrow] = useState('');
   const [meterStart, setMeterStart] = useState('');
   const [meterEnd, setMeterEnd] = useState('');
+  /** Errors shown in red under the cash and meter fields. */
+  const { errors: fieldErrors, check: checkFields, clear: clearField } =
+    useFieldErrors<'cash' | 'meterStart' | 'meterEnd' | 'stock' | 'stockPhotos'>();
   // Optional bill photos (local file URIs until submitted).
-  const [bills, setBills] = useState<Record<BillKind, string[]>>({ food: [], expense: [] });
+  const [bills, setBills] = useState<Record<BillKind, string[]>>({ food: [], expense: [], stock: [] });
   const [cameraFor, setCameraFor] = useState<BillKind | null>(null);
 
   const addBill = async (uri: string) => {
@@ -134,6 +141,7 @@ export default function DailyReportScreen() {
       // never lose the shot because the resize failed
     }
     setBills((b) => ({ ...b, [kind]: [...b[kind], sized].slice(0, MAX_BILLS[kind]) }));
+    if (kind === 'stock') clearField('stockPhotos');
   };
   const removeBill = (kind: BillKind, i: number) =>
     setBills((b) => ({ ...b, [kind]: b[kind].filter((_, j) => j !== i) }));
@@ -221,9 +229,24 @@ export default function DailyReportScreen() {
     }
     const dailyReport = reportMode === 'points' ? toBullets(reportPoints) : reportText.trim();
     const planOfActionTomorrow = planMode === 'points' ? toBullets(planPoints) : planText.trim();
-    // Required on every report.
-    if (!cashInHand.trim() || !Number.isFinite(Number(cashInHand))) {
-      setError('Enter the cash in hand (₹). Enter 0 if you have none.');
+    const stockInHand = stockMode === 'points' ? toBullets(stockPoints) : stockText.trim();
+    const fieldsOk = checkFields({
+      // Required on every report.
+      cash:
+        !cashInHand.trim() || !Number.isFinite(Number(cashInHand))
+          ? 'Enter the cash in hand (₹). Enter 0 if you have none.'
+          : null,
+      meterStart: meterEnd && !meterStart ? 'Enter the start meter reading too.' : null,
+      meterEnd: meterBad ? 'Stop meter reading cannot be less than the start reading.' : null,
+      stock: !stockInHand
+        ? 'Enter the stock in hand: the product names and quantities.'
+        : stockInHand.replace(/[•\s]/g, '').length < 3
+          ? 'Mention the product details: names and quantities.'
+          : null,
+      stockPhotos: !bills.stock.length ? 'Attach at least one photo of the stock in hand.' : null,
+    });
+    if (!fieldsOk) {
+      setError('Fix the fields marked in red.');
       return;
     }
     if (
@@ -239,14 +262,6 @@ export default function DailyReportScreen() {
       setError('Please fill at least one field.');
       return;
     }
-    if (meterEnd && !meterStart) {
-      setError('Enter the start meter reading too.');
-      return;
-    }
-    if (meterBad) {
-      setError('Stop meter reading cannot be less than the start reading.');
-      return;
-    }
     setSaving(true);
     setError(null);
     try {
@@ -260,10 +275,12 @@ export default function DailyReportScreen() {
         planOfActionTomorrow,
         foodExpense: foodExpense ? Number(foodExpense) : 0,
         cashInHand: Number(cashInHand),
+        stockInHand,
         meterStart: meterStart ? Number(meterStart) : 0,
         meterEnd: meterEnd ? Number(meterEnd) : 0,
         foodBills: bills.food.map((uri, i) => ({ uri, name: `food-bill-${i + 1}.jpg`, type: 'image/jpeg' })),
         expenseBills: bills.expense.map((uri, i) => ({ uri, name: `expense-bill-${i + 1}.jpg`, type: 'image/jpeg' })),
+        stockPhotos: bills.stock.map((uri, i) => ({ uri, name: `stock-${i + 1}.jpg`, type: 'image/jpeg' })),
       });
       posthog?.capture('daily_report_submitted');
       setAlreadyReported(true);
@@ -303,8 +320,15 @@ export default function DailyReportScreen() {
     setPoints: (p: string[]) => void;
     placeholder: string;
     limited: boolean;
+    /** Shows a red * after the label. */
+    required?: boolean;
+    /** What is wrong with it, in red under the box (also turns the border red). */
+    error?: string | null;
+    /** Extra content inside the card, under the writing - e.g. photos. */
+    children?: ReactNode;
   }) => {
-    const { label, hint, icon, mode, setMode, text, setText, points, setPoints, placeholder, limited } = opts;
+    const { label, hint, icon, mode, setMode, text, setText, points, setPoints, placeholder, limited, required, error, children } =
+      opts;
     const switchTo = (m: WriteMode) => {
       if (m === mode || alreadyReported) return;
       if (m === 'para') setText(pointsToText(points));
@@ -312,7 +336,7 @@ export default function DailyReportScreen() {
       setMode(m);
     };
     return (
-      <View style={[styles.card, { borderColor: `${GREEN}33` }]}>
+      <View style={[styles.card, { borderColor: error ? Brand.danger : `${GREEN}33` }]}>
         <View style={styles.cardHead}>
           <View style={[styles.cardIcon, { backgroundColor: `${GREEN}1A` }]}>
             <Ionicons name={icon} size={16} color={GREEN} />
@@ -320,6 +344,7 @@ export default function DailyReportScreen() {
           <View style={{ flex: 1 }}>
             <ThemedText type="smallBold" numberOfLines={1}>
               {label}
+              {required ? <ThemedText style={{ color: Brand.danger }}> *</ThemedText> : null}
             </ThemedText>
             <ThemedText type="small" themeColor="textSecondary" style={{ fontSize: 11 }} numberOfLines={1}>
               {hint}
@@ -379,6 +404,8 @@ export default function DailyReportScreen() {
         ) : (
           renderPointList(points, setPoints, placeholder, limited)
         )}
+        <FieldError message={error} />
+        {children}
       </View>
     );
   };
@@ -461,7 +488,7 @@ export default function DailyReportScreen() {
         {!alreadyReported && list.length < MAX_BILLS[kind] && (
           <Pressable
             onPress={() => setCameraFor(kind)}
-            accessibilityLabel="Add bill photo"
+            accessibilityLabel={kind === 'stock' ? 'Add stock photo' : 'Add bill photo'}
             style={({ pressed }) => [
               styles.billAdd,
               { borderColor: `${GREEN}80` },
@@ -469,7 +496,7 @@ export default function DailyReportScreen() {
             ]}>
             <Ionicons name="camera-outline" size={18} color={GREEN} />
             <ThemedText type="small" style={{ fontSize: 10, color: GREEN, fontWeight: '700' }}>
-              {list.length ? 'Add more' : 'Bill photo'}
+              {list.length ? 'Add more' : kind === 'stock' ? 'Stock photo' : 'Bill photo'}
             </ThemedText>
           </Pressable>
         )}
@@ -484,7 +511,8 @@ export default function DailyReportScreen() {
     onChange: (t: string) => void,
     placeholder: string,
     numeric = false,
-    required = false
+    required = false,
+    errorMsg?: string | null
   ) => (
     <View style={{ marginTop: Spacing.three }}>
       <View style={styles.labelRow}>
@@ -497,12 +525,14 @@ export default function DailyReportScreen() {
       <TextInput
         value={value}
         editable={!alreadyReported}
-        onChangeText={(t) => onChange(numeric ? cleanNumber(t) : t)}
+        onChangeText={(t) => onChange(numeric ? cleanNumber(t) : asNote(t, LIMITS.reason))}
+        maxLength={numeric ? 11 : LIMITS.reason}
         placeholder={placeholder}
         placeholderTextColor={theme.textSecondary}
         keyboardType={numeric ? 'decimal-pad' : 'default'}
-        style={inputStyle}
+        style={[inputStyle, errorMsg ? { borderWidth: 1, borderColor: Brand.danger } : null]}
       />
+      <FieldError message={errorMsg} />
     </View>
   );
 
@@ -536,6 +566,7 @@ export default function DailyReportScreen() {
       const sections = [
         { label: "Today's Work", icon: 'document-text-outline' as const, text: r.dailyReport },
         { label: "Today's Expenses", icon: 'cash-outline' as const, text: r.dailyExpenses },
+        { label: 'Stock in Hand', icon: 'cube-outline' as const, text: r.stockInHand ?? '' },
         { label: 'Plan of Action (Next day)', icon: 'calendar-outline' as const, text: r.planOfActionTomorrow },
         { label: 'Expected Expenses (Next day)', icon: 'wallet-outline' as const, text: r.expectedExpensesTomorrow },
       ].filter((s) => s.text && s.text.trim());
@@ -732,7 +763,50 @@ export default function DailyReportScreen() {
             {renderBills('food')}
             {renderField("Today's Expenses", 'cash-outline', dailyExpenses, setDailyExpenses, 'e.g. ₹500 fuel, ₹100 parking')}
             {renderBills('expense')}
-            {renderField('Cash in Hand (₹)', 'wallet-outline', cashInHand, setCashInHand, 'e.g. 1500 (0 if none)', true, true)}
+            {renderField(
+              'Cash in Hand (₹)',
+              'wallet-outline',
+              cashInHand,
+              (t) => {
+                setCashInHand(t);
+                clearField('cash');
+              },
+              'e.g. 1500 (0 if none)',
+              true,
+              true,
+              fieldErrors.cash
+            )}
+
+            {renderWriting({
+              label: 'Stock in Hand',
+              hint: 'Products and quantities you hold, with photos',
+              icon: 'cube-outline',
+              mode: stockMode,
+              setMode: setStockMode,
+              text: stockText,
+              setText: (t) => {
+                setStockText(t);
+                clearField('stock');
+              },
+              points: stockPoints,
+              setPoints: (p) => {
+                setStockPoints(p);
+                clearField('stock');
+              },
+              placeholder: 'e.g. Humic acid 1 kg - 10 packets',
+              limited: false,
+              required: true,
+              error: fieldErrors.stock,
+              children: (
+                <View style={{ marginTop: Spacing.two }}>
+                  <ThemedText type="small" themeColor="textSecondary" style={{ fontSize: 11 }}>
+                    Stock photos <ThemedText style={{ color: Brand.danger, fontSize: 11 }}>*</ThemedText>
+                  </ThemedText>
+                  {renderBills('stock')}
+                  <FieldError message={fieldErrors.stockPhotos} />
+                </View>
+              ),
+            })}
 
             {/* Odometer: the agent types both readings; the difference is the day's km. */}
             <View style={{ marginTop: Spacing.three }}>
@@ -748,12 +822,17 @@ export default function DailyReportScreen() {
                   <TextInput
                     value={meterStart}
                     editable={!alreadyReported}
-                    onChangeText={(t) => setMeterStart(cleanNumber(t))}
+                    onChangeText={(t) => {
+                      setMeterStart(cleanNumber(t));
+                      clearField('meterStart');
+                      clearField('meterEnd');
+                    }}
                     placeholder="e.g. 12450"
                     placeholderTextColor={theme.textSecondary}
                     keyboardType="decimal-pad"
-                    style={inputStyle}
+                    style={[inputStyle, fieldErrors.meterStart && { borderWidth: 1, borderColor: Brand.danger }]}
                   />
+                  <FieldError message={fieldErrors.meterStart} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <ThemedText type="small" themeColor="textSecondary" style={{ fontSize: 11 }}>
@@ -762,12 +841,17 @@ export default function DailyReportScreen() {
                   <TextInput
                     value={meterEnd}
                     editable={!alreadyReported}
-                    onChangeText={(t) => setMeterEnd(cleanNumber(t))}
+                    onChangeText={(t) => {
+                      setMeterEnd(cleanNumber(t));
+                      clearField('meterEnd');
+                      clearField('meterStart');
+                    }}
                     placeholder="e.g. 12520"
                     placeholderTextColor={theme.textSecondary}
                     keyboardType="decimal-pad"
                     style={[inputStyle, meterBad && { borderWidth: 1, borderColor: Brand.danger }]}
                   />
+                  <FieldError message={fieldErrors.meterEnd} />
                 </View>
               </View>
               <View style={[styles.kmBox, { backgroundColor: theme.backgroundElement }]}>

@@ -35,6 +35,7 @@ import { Farmer, Visit, api, onboarderId, visitSourceLabel } from '@/lib/api';
 import { limitSearch } from '@/lib/mobile';
 import { callFarmer } from '@/lib/call';
 import { dueLabel } from '@/lib/dates';
+import { LIMITS, asNote } from '@/lib/validation';
 
 const GREEN = Brand.primary;
 
@@ -1228,7 +1229,8 @@ export default function FarmVisitsScreen() {
               </ThemedText>
               <TextInput
                 value={skipReason}
-                onChangeText={setSkipReason}
+                onChangeText={(v) => setSkipReason(asNote(v, LIMITS.reason))}
+                maxLength={LIMITS.reason}
                 placeholder="e.g. already met at the market, crop not sown yet"
                 placeholderTextColor={theme.textSecondary}
                 multiline

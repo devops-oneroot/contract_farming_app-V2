@@ -22,6 +22,9 @@ import { useAuth } from '@/context/auth';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
 import { Aggregator, api } from '@/lib/api';
+import { LIMITS, asName, asNote, nameError } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 
 // Aggregators are the buyer/market side of the app, not crops — terracotta.
 const CLAY = Brand.secondary;
@@ -52,6 +55,7 @@ export default function MeetAggregatorScreen() {
   const [showPicker, setShowPicker] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { errors, check, clear } = useFieldErrors<'name' | 'scheduledAt'>();
 
   useEffect(() => {
     if (user) api.listAggregators(user._id).then(setAggregators).catch(() => {});
@@ -59,20 +63,24 @@ export default function MeetAggregatorScreen() {
 
   const onDateChange = (event: { type: string }, sel?: Date) => {
     if (Platform.OS !== 'ios') setShowPicker(false);
-    if (event.type === 'set' && sel) setScheduledAt(sel);
+    if (event.type === 'set' && sel) {
+      setScheduledAt(sel);
+      clear('scheduledAt');
+    }
   };
 
   const submit = async (mode: 'now' | 'schedule') => {
     if (!user) return;
     const aggregatorName = selected?.name ?? manualName.trim();
-    if (!aggregatorName) {
-      setError('Select an aggregator or enter a name.');
-      return;
-    }
-    if (mode === 'schedule' && !scheduledAt) {
-      setError('Pick a date & time to schedule.');
-      return;
-    }
+    const ok = check({
+      name: !aggregatorName
+        ? 'Select an aggregator or enter a name.'
+        : selected
+          ? null
+          : nameError(aggregatorName, { label: 'aggregator name' }),
+      scheduledAt: mode === 'schedule' && !scheduledAt ? 'Pick a date & time to schedule.' : null,
+    });
+    if (!ok) return;
     setSaving(true);
     setError(null);
     try {
@@ -117,7 +125,10 @@ export default function MeetAggregatorScreen() {
                   return (
                     <Pressable
                       key={a._id}
-                      onPress={() => setSelected(on ? null : a)}
+                      onPress={() => {
+                        setSelected(on ? null : a);
+                        clear('name');
+                      }}
                       style={[
                         styles.aggRow,
                         { backgroundColor: theme.backgroundElement, borderColor: on ? CLAY : 'transparent' },
@@ -144,20 +155,25 @@ export default function MeetAggregatorScreen() {
             <TextInput
               value={manualName}
               onChangeText={(t) => {
-                setManualName(t);
-                if (t) setSelected(null);
+                const v = asName(t);
+                setManualName(v);
+                if (v) setSelected(null);
+                clear('name');
               }}
+              maxLength={LIMITS.name}
               placeholder="Aggregator name"
               placeholderTextColor={theme.textSecondary}
               style={[styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }]}
             />
+            <FieldError message={errors.name} />
 
             <ThemedText type="small" themeColor="textSecondary" style={styles.fieldLabel}>
               Notes (optional)
             </ThemedText>
             <TextInput
               value={notes}
-              onChangeText={setNotes}
+              onChangeText={(v) => setNotes(asNote(v, LIMITS.note))}
+              maxLength={LIMITS.note}
               placeholder="Agenda / notes"
               placeholderTextColor={theme.textSecondary}
               multiline
@@ -174,6 +190,7 @@ export default function MeetAggregatorScreen() {
                 {scheduledAt ? formatDateTime(scheduledAt) : '📅 Pick date & time'}
               </ThemedText>
             </Pressable>
+            <FieldError message={errors.scheduledAt} />
             {showPicker && (
               <DateTimePicker
                 value={scheduledAt ?? new Date()}

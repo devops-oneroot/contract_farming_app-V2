@@ -40,6 +40,7 @@ import {
   Visit,
 } from '@/lib/api';
 import { dueLabel } from '@/lib/dates';
+import { LIMITS, asNote } from '@/lib/validation';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const GREEN = Brand.primary;
@@ -1118,7 +1119,8 @@ export default function FarmerScreen() {
 
               <TextInput
                 value={fuNote}
-                onChangeText={setFuNote}
+                onChangeText={(v) => setFuNote(asNote(v, LIMITS.reason))}
+                maxLength={LIMITS.reason}
                 placeholder="Why come back? (optional)"
                 placeholderTextColor={theme.textSecondary}
                 style={[

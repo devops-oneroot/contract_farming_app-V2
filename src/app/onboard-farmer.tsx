@@ -26,9 +26,12 @@ import { Brand, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useKeyboardHeight } from '@/hooks/use-keyboard-height';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 import { useTheme } from '@/hooks/use-theme';
 import { api, CatalogCrop, Farmer, FarmingType, Fpo, VISIT_SOURCES, VisitSource } from '@/lib/api';
 import { asMobile, digitsOf, MOBILE_DIGITS } from '@/lib/mobile';
+import { asDecimal, asName, LIMITS, mobileError, mobileHint, nameError, numberError } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
 import { useOnboardingRecorder } from '@/lib/onboarding-recorder';
 import { CameraCapture } from '@/components/camera-capture';
 import { blankEnquiry, EnquiryFields, enquiryMissing } from '@/components/enquiry-fields';
@@ -92,6 +95,7 @@ export default function OnboardFarmerScreen() {
 
   const [name, setName] = useState('');
   const [mobile, setMobile] = useState('');
+  const [mobileBlurred, setMobileBlurred] = useState(false);
   /**
    * The farmer already on this number, once ten digits have been typed.
    *
@@ -109,7 +113,10 @@ export default function OnboardFarmerScreen() {
   /** Same questions as Quick actions > Enquiry. Mandatory when onboarding. */
   const [enquiry, setEnquiry] = useState<Enquiry>(blankEnquiry());
   const [saving, setSaving] = useState(false);
+  // Problems that are not about one field: no crops, enquiry gaps, the server.
   const [error, setError] = useState<string | null>(null);
+  // What is wrong with each field, shown in red under it.
+  const { errors, check, clear, set } = useFieldErrors<'name' | 'mobile'>();
 
   /**
    * Look the number up as soon as it is complete.
@@ -153,6 +160,7 @@ export default function OnboardFarmerScreen() {
   const [dop, setDop] = useState<Date | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [sheetError, setSheetError] = useState<string | null>(null);
+  const sheetFields = useFieldErrors<'area' | 'dop'>();
 
   // The conversation is recorded from the moment this screen opens until the
   // farmer is saved, so it captures exactly what produced the registration.
@@ -214,6 +222,7 @@ export default function OnboardFarmerScreen() {
     setDop(null);
     setShowDatePicker(false);
     setSheetError(null);
+    sheetFields.setErrors({});
     setSheetOpen(true);
   };
 
@@ -260,20 +269,14 @@ export default function OnboardFarmerScreen() {
       setSheetError('Please choose a crop.');
       return;
     }
-    if (!area.trim()) {
-      setSheetError('Please enter the area for this crop.');
-      return;
-    }
-    if (!(Number(area) > 0)) {
-      setSheetError('Area must be a number greater than 0.');
-      return;
-    }
-    // Every crop needs its planting date: a contract crop's schedule counts
-    // from it, and a regular crop's is what the office tracks.
-    if (!dop) {
-      setSheetError('Please select the date of planting (D.O.P).');
-      return;
-    }
+    setSheetError(null);
+    const ok = sheetFields.check({
+      area: numberError(area, { label: 'area (acres)', max: 10000 }),
+      // Every crop needs its planting date: a contract crop's schedule counts
+      // from it, and a regular crop's is what the office tracks.
+      dop: dop ? null : 'Please select the date of planting (D.O.P).',
+    });
+    if (!ok || !dop) return;
     setCrops((cs) => [
       ...cs,
       {
@@ -294,8 +297,13 @@ export default function OnboardFarmerScreen() {
 
   const save = async () => {
     if (!user) return;
-    if (!name.trim() || !mobile.trim()) {
-      setError('Name and mobile are required.');
+    setError(null);
+    const ok = check({
+      name: nameError(name, { label: 'farmer name' }),
+      mobile: mobileError(mobile),
+    });
+    if (!ok) {
+      setError('Please fix the fields marked in red.');
       return;
     }
     if (crops.length === 0) {
@@ -348,17 +356,10 @@ export default function OnboardFarmerScreen() {
           );
       }
 
-      // Stop the moment the farmer is saved, then attach the file. The upload is
-      // not allowed to fail the registration, but a silent failure is worse than
-      // none — the agent is told so the recording can be chased up.
-      if (farmerId) {
-        recorder
-          .finishAndUpload(farmerId)
-          .then((ok) => {
-            if (!ok) Alert.alert('Recording not saved', 'The farmer was registered, but the voice recording could not be uploaded.');
-          })
-          .catch(() => {});
-      }
+      // Saving does not stop the recording: it carries on for a few more minutes
+      // (the conversation rarely ends with the save), then stops and uploads to
+      // this farmer on its own - see onboarding-recorder.ts.
+      if (farmerId) recorder.handOff(farmerId);
 
       // Offer to draw the farm boundary right away for the newly-onboarded farmer.
       Alert.alert('Farmer onboarded ✓', 'Mark this farmer’s farm boundary now?', [
@@ -372,7 +373,9 @@ export default function OnboardFarmerScreen() {
         },
       ]);
     } catch (e: any) {
-      setError(e?.message || 'Could not onboard farmer.');
+      const msg: string = e?.message || 'Could not onboard farmer.';
+      if (/mobile|number|registered/i.test(msg)) set('mobile', msg);
+      else setError(msg);
     } finally {
       setSaving(false);
     }
@@ -467,11 +470,17 @@ export default function OnboardFarmerScreen() {
             </ThemedText>
             <TextInput
               value={name}
-              onChangeText={setName}
+              onChangeText={(v) => {
+                setName(asName(v));
+                clear('name');
+              }}
+              maxLength={LIMITS.name}
+              autoCapitalize="words"
               placeholder="Full name"
               placeholderTextColor={theme.textSecondary}
-              style={inputStyle}
+              style={[inputStyle, errors.name && styles.inputError]}
             />
+            <FieldError message={errors.name} />
 
             {/* Optional portrait. No asterisk: a farmer who would rather not be
                 photographed still has to be registerable. */}
@@ -522,13 +531,18 @@ export default function OnboardFarmerScreen() {
             </ThemedText>
             <TextInput
               value={mobile}
-              onChangeText={(v) => setMobile(asMobile(v))}
+              onChangeText={(v) => {
+                setMobile(asMobile(v));
+                clear('mobile');
+              }}
+              onBlur={() => setMobileBlurred(true)}
               keyboardType="phone-pad"
               maxLength={MOBILE_DIGITS}
               placeholder="10-digit mobile"
               placeholderTextColor={theme.textSecondary}
-              style={inputStyle}
+              style={[inputStyle, (errors.mobile || mobileHint(mobile, mobileBlurred)) && styles.inputError]}
             />
+            <FieldError message={errors.mobile ?? mobileHint(mobile, mobileBlurred)} />
 
             {/* Who is already on this number. Not an error: saving will link
                 that farmer to this agronomist, with their crops and history
@@ -647,6 +661,7 @@ export default function OnboardFarmerScreen() {
                   <TextInput
                     value={fboQuery}
                     onChangeText={setFboQuery}
+                    maxLength={LIMITS.shortText}
                     placeholder="Search FPO name"
                     placeholderTextColor={theme.textSecondary}
                     autoCorrect={false}
@@ -847,12 +862,16 @@ export default function OnboardFarmerScreen() {
                   </ThemedText>
                   <TextInput
                     value={area}
-                    onChangeText={setArea}
+                    onChangeText={(v) => {
+                      setArea(asDecimal(v, { int: 5, dp: 2 }));
+                      sheetFields.clear('area');
+                    }}
                     keyboardType="decimal-pad"
                     placeholder="e.g. 2.5"
                     placeholderTextColor={theme.textSecondary}
-                    style={inputStyle}
+                    style={[inputStyle, sheetFields.errors.area && styles.inputError]}
                   />
+                  <FieldError message={sheetFields.errors.area} />
 
                   {/* Contract or regular — decides whether this crop gets a schedule. */}
                   <ThemedText type="small" themeColor="textSecondary" style={styles.fieldLabel}>
@@ -900,6 +919,7 @@ export default function OnboardFarmerScreen() {
                       {dop ? formatDate(dop) : '📅 Select date (required)'}
                     </ThemedText>
                   </Pressable>
+                  <FieldError message={dop ? null : sheetFields.errors.dop} />
                   {/* iOS only — Android uses the imperative dialog above. */}
                   {Platform.OS === 'ios' && showDatePicker && (
                     <DateTimePicker
@@ -1051,6 +1071,8 @@ const styles = StyleSheet.create({
   },
   cancelBtn: { alignItems: 'center', justifyContent: 'center', paddingVertical: Spacing.three },
   error: { color: Brand.danger, marginTop: Spacing.two },
+  /** A field with something wrong in it: red outline to match the message under it. */
+  inputError: { borderWidth: 1, borderColor: Brand.danger },
   saveBtn: {
     backgroundColor: GREEN,
     borderRadius: Spacing.three,

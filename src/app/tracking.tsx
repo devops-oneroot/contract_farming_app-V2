@@ -39,6 +39,9 @@ import {
   startTracking,
   stopTracking,
 } from '@/lib/tracking';
+import { LIMITS, asNote } from '@/lib/validation';
+import { FieldError } from '@/components/field-error';
+import { useFieldErrors } from '@/hooks/use-field-errors';
 
 const GREEN = Brand.primary;
 const GREEN_SURFACE = Brand.surface;
@@ -89,6 +92,8 @@ type Capturing = 'start' | 'end' | 'no_field' | 'pause';
  */
 export default function TrackingScreen() {
   const theme = useTheme();
+  /** Required fields on the pause and no-field sheets, shown in red under each. */
+  const { errors, check, clear } = useFieldErrors<'pauseReason' | 'pausePhoto' | 'noFieldReason'>();
   const scheme = useColorScheme();
   const router = useRouter();
   const posthog = usePostHog();
@@ -181,7 +186,7 @@ export default function TrackingScreen() {
       await markOemHelpShown();
       Alert.alert(
         'Keep tracking running all day',
-        `Your phone can stop OneRoot in the background and break your day's route and recording. To prevent that:\n\n${oemAutostartSteps()
+        `Your phone can stop OneRoot in the background and break your day's route. To prevent that:\n\n${oemAutostartSteps()
           .map((s, i) => `${i + 1}. ${s}`)
           .join('\n')}`,
         [
@@ -214,14 +219,11 @@ export default function TrackingScreen() {
   };
 
   const doPause = async () => {
-    if (!pauseReason.trim()) {
-      Alert.alert('Reason needed', 'Say why you are pausing.');
-      return;
-    }
-    if (!pausePhoto) {
-      Alert.alert('Photo needed', 'Take a photo of where you are pausing.');
-      return;
-    }
+    const ok = check({
+      pauseReason: pauseReason.trim() ? null : 'Say why you are pausing.',
+      pausePhoto: pausePhoto ? null : 'Take a photo of where you are pausing.',
+    });
+    if (!ok || !pausePhoto) return;
     setBusy(true);
     try {
       const uri = await shrink(pausePhoto);
@@ -281,16 +283,14 @@ export default function TrackingScreen() {
     else if (which === 'no_field') setNoFieldPhoto(uri);
     else if (which === 'pause') {
       setPausePhoto(uri);
+      clear('pausePhoto');
       setPauseOpen(true); // hidden for the shot; bring the sheet back with it
     }
   };
 
   const saveNoField = async () => {
     if (!user) return;
-    if (!reason.trim()) {
-      Alert.alert('Reason needed', 'Say why you could not go out today.');
-      return;
-    }
+    if (!check({ noFieldReason: reason.trim() ? null : 'Say why you could not go out today.' })) return;
     setBusy(true);
     try {
       const photo = noFieldPhoto
@@ -370,7 +370,7 @@ export default function TrackingScreen() {
                 <ThemedText type="small" themeColor="textSecondary" style={{ textAlign: 'center' }}>
                   {usedToday
                     ? 'You have already tracked today. START can be pressed only once a day - come back tomorrow.'
-                    : 'Start when you set off. Your route and audio are recorded from START to END, even with the phone locked.'}
+                    : 'Start when you set off. Your route is recorded from START to END, even with the phone locked.'}
                 </ThemedText>
               )}
 
@@ -458,7 +458,7 @@ export default function TrackingScreen() {
                 themeColor="textSecondary"
                 style={{ fontSize: 11, textAlign: 'center' }}>
                 {paused
-                  ? 'Your route and audio are not being recorded. Tap RESUME when you are back.'
+                  ? 'Your route is not being recorded. Tap RESUME when you are back.'
                   : tracking
                     ? 'A photo is taken when you end.'
                     : 'A photo is taken when you start.'}
@@ -590,7 +590,11 @@ export default function TrackingScreen() {
               </ThemedText>
               <TextInput
                 value={pauseReason}
-                onChangeText={setPauseReason}
+                onChangeText={(v) => {
+                  setPauseReason(asNote(v, LIMITS.reason));
+                  clear('pauseReason');
+                }}
+                maxLength={LIMITS.reason}
                 placeholder="e.g. Heavy rain, waiting for it to stop"
                 placeholderTextColor={theme.textSecondary}
                 multiline
@@ -599,6 +603,7 @@ export default function TrackingScreen() {
                   { color: theme.text, backgroundColor: theme.backgroundElement },
                 ]}
               />
+              <FieldError message={errors.pauseReason} />
 
               <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: Spacing.three }}>
                 Photo <ThemedText style={{ color: Brand.danger }}>*</ThemedText>
@@ -615,6 +620,7 @@ export default function TrackingScreen() {
                   </ThemedText>
                 </Pressable>
               )}
+              <FieldError message={errors.pausePhoto} />
 
               <Pressable
                 onPress={doPause}
@@ -654,7 +660,11 @@ export default function TrackingScreen() {
               </ThemedText>
               <TextInput
                 value={reason}
-                onChangeText={setReason}
+                onChangeText={(v) => {
+                  setReason(asNote(v, LIMITS.reason));
+                  clear('noFieldReason');
+                }}
+                maxLength={LIMITS.reason}
                 placeholder="e.g. Heavy rain since morning, roads flooded"
                 placeholderTextColor={theme.textSecondary}
                 multiline
@@ -663,6 +673,7 @@ export default function TrackingScreen() {
                   { color: theme.text, backgroundColor: theme.backgroundElement },
                 ]}
               />
+              <FieldError message={errors.noFieldReason} />
 
               <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: Spacing.three }}>
                 Photo

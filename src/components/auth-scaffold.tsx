@@ -222,6 +222,7 @@ export function AuthField({
   inputRef,
   secure,
   hint,
+  errorText,
   ...input
 }: TextInputProps & {
   label: string;
@@ -234,10 +235,12 @@ export function AuthField({
   secure?: boolean;
   /** Small helper line under the field. */
   hint?: string;
+  /** What is wrong with this field, in red under it. Also turns the border red. Shown in place of `hint`. */
+  errorText?: string | null;
 }) {
   const [focused, setFocused] = useState(false);
   const [hidden, setHidden] = useState(true);
-  const borderColor = error ? AUTH.danger : focused ? AUTH.btn : AUTH.border;
+  const borderColor = error || errorText ? AUTH.danger : focused ? AUTH.btn : AUTH.border;
 
   // Our own handle on the input, so a tap anywhere on the box (the icon, the
   // padding) focuses it - while still handing it to the caller's `inputRef`.
@@ -304,7 +307,13 @@ export function AuthField({
           </Pressable>
         ) : null}
       </Pressable>
-      {hint ? <Text style={styles.fieldHint}>{hint}</Text> : null}
+      {errorText ? (
+        <Text style={styles.fieldError} accessibilityRole="alert">
+          {errorText}
+        </Text>
+      ) : hint ? (
+        <Text style={styles.fieldHint}>{hint}</Text>
+      ) : null}
     </View>
   );
 }
@@ -523,6 +532,7 @@ const styles = StyleSheet.create({
   prefixText: { fontSize: 16, fontWeight: '700', color: AUTH.heading },
   fieldInput: { flex: 1, fontSize: 16, color: AUTH.heading, paddingVertical: 14 },
   fieldHint: { fontSize: 12, color: AUTH.subtitle, marginTop: 5, lineHeight: 16 },
+  fieldError: { fontSize: 12, color: AUTH.danger, marginTop: 5, lineHeight: 16, fontWeight: '600' },
   checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginTop: 14 },
   checkBox: {
     width: 22,

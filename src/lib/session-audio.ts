@@ -13,6 +13,12 @@ import { AppState, Platform } from 'react-native';
 import { api } from './api';
 
 /**
+ * SWITCHED OFF (Dec 2026): nothing imports this file, so the app does not
+ * record the day. Kept for when it is wanted again - to turn it back on, call
+ * startSessionAudio / stopSessionAudio / ensureSessionAudio / tickSessionAudio
+ * from tracking.ts again (see its git history) and restore the audio column on
+ * the dashboard (live-staff-map.tsx, reports/page.tsx).
+ *
  * The audio of a whole tracked day, START to END.
  *
  * Recorded in SEGMENTS rather than one file:

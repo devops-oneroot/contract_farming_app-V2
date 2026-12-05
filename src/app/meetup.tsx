@@ -10,8 +10,23 @@ import { ThemedText } from '@/components/themed-text';
 import { Brand, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth';
 import { useColorScheme } from '@/hooks/use-color-scheme';
+import { useFieldErrors } from '@/hooks/use-field-errors';
+import { FieldError } from '@/components/field-error';
 import { useTheme } from '@/hooks/use-theme';
 import { api, type Meetup, type MeetupFarmer, type MeetupPlace } from '@/lib/api';
+import {
+  asDecimal,
+  asMobile,
+  asName,
+  asShortText,
+  LIMITS,
+  MOBILE_DIGITS,
+  mobileError,
+  mobileHint,
+  nameError,
+  numberError,
+  textError,
+} from '@/lib/validation';
 
 const VIOLET = '#7C3AED';
 const VIOLET_SURFACE = '#F3E8FF';
@@ -46,10 +61,16 @@ export default function MeetupScreen() {
   const [meetup, setMeetup] = useState<Meetup | null>(null);
 
   const [form, setForm] = useState(blank);
+  const [mobileBlurred, setMobileBlurred] = useState(false);
   const [saving, setSaving] = useState(false);
   const [mine, setMine] = useState<MeetupFarmer[]>([]);
 
-  const set = (k: keyof typeof blank) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
+  // What is wrong with each field, shown in red under it once Register is pressed.
+  const { errors, check, clear, set: setFieldError } = useFieldErrors<keyof typeof blank>();
+  const set = (k: keyof typeof blank) => (v: string) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    clear(k);
+  };
 
   useEffect(() => {
     api
@@ -78,18 +99,23 @@ export default function MeetupScreen() {
 
   const mobile = form.mobile.replace(/\D/g, '');
   const acres = Number(form.acres);
-  const acresOk = form.acres.trim() !== '' && Number.isFinite(acres) && acres > 0;
-  const valid =
-    !!meetup &&
-    form.name.trim().length > 0 &&
-    /^[6-9]\d{9}$/.test(mobile) &&
-    acresOk &&
-    !!form.village.trim() &&
-    !!form.taluk.trim() &&
-    !!form.district.trim();
 
+  /**
+   * Register stays pressable and says what is missing, under each field,
+   * rather than sitting greyed out with no reason given - the same as every
+   * other form in the app.
+   */
   const save = async () => {
-    if (!user || !meetup || !valid) return;
+    if (!user || !meetup) return;
+    const ok = check({
+      name: nameError(form.name, { label: 'farmer name' }),
+      mobile: mobileError(mobile),
+      acres: numberError(form.acres, { label: 'acres', max: 10000 }),
+      village: textError(form.village, { label: 'the village' }),
+      taluk: textError(form.taluk, { label: 'the taluk' }),
+      district: textError(form.district, { label: 'the district' }),
+    });
+    if (!ok) return;
     setSaving(true);
     try {
       const { farmer } = await api.addMeetupFarmer(user._id, meetup._id, {
@@ -108,13 +134,16 @@ export default function MeetupScreen() {
         { text: 'Done', onPress: () => router.back() },
       ]);
     } catch (e: any) {
-      Alert.alert('Could not save', e?.message || 'Please try again.');
+      const msg: string = e?.message || 'Please try again.';
+      if (/mobile|number|registered/i.test(msg)) setFieldError('mobile', msg);
+      else Alert.alert('Could not save', msg);
     } finally {
       setSaving(false);
     }
   };
 
   const inputStyle = [styles.input, { backgroundColor: theme.backgroundElement, color: theme.text }];
+  const mobileMsg = errors.mobile ?? mobileHint(mobile, mobileBlurred);
 
   return (
     <View style={[styles.container, { backgroundColor: screenBg }]}>
@@ -160,76 +189,82 @@ export default function MeetupScreen() {
               <Label text="Farmer name" required />
               <TextInput
                 value={form.name}
-                onChangeText={set('name')}
+                onChangeText={(v) => set('name')(asName(v))}
+                maxLength={LIMITS.name}
                 placeholder="Full name"
                 placeholderTextColor={theme.textSecondary}
                 autoCapitalize="words"
-                style={inputStyle}
+                style={[inputStyle, errors.name && styles.inputError]}
               />
+              <FieldError message={errors.name} />
 
               <Label text="Mobile number" required />
               <TextInput
                 value={form.mobile}
-                onChangeText={(v) => set('mobile')(v.replace(/\D/g, '').slice(0, 10))}
+                onChangeText={(v) => set('mobile')(asMobile(v))}
                 placeholder="10-digit mobile"
                 placeholderTextColor={theme.textSecondary}
                 keyboardType="phone-pad"
-                maxLength={10}
-                style={inputStyle}
+                maxLength={MOBILE_DIGITS}
+                onBlur={() => setMobileBlurred(true)}
+                style={[inputStyle, !!mobileMsg && styles.inputError]}
               />
-              {form.mobile.length > 0 && !/^[6-9]\d{9}$/.test(mobile) ? (
-                <ThemedText type="small" style={styles.error}>
-                  Enter a valid 10-digit mobile number
-                </ThemedText>
-              ) : null}
+              <FieldError message={mobileMsg} />
 
               <Label text="Acres" required />
               <TextInput
                 value={form.acres}
                 // Digits and one decimal point, e.g. 2.5
-                onChangeText={(v) => set('acres')(v.replace(/[^\d.]/g, '').replace(/(\..*)\./g, '$1').slice(0, 7))}
+                onChangeText={(v) => set('acres')(asDecimal(v, { int: 5, dp: 2 }))}
                 placeholder="Land in acres, e.g. 2.5"
                 placeholderTextColor={theme.textSecondary}
                 keyboardType="decimal-pad"
-                style={inputStyle}
+                style={[inputStyle, errors.acres && styles.inputError]}
               />
-              {form.acres.length > 0 && !acresOk ? (
-                <ThemedText type="small" style={styles.error}>
-                  Enter the acres (more than 0)
-                </ThemedText>
-              ) : null}
+              <FieldError message={errors.acres} />
 
               <Label text="Village" required />
               <VillageInput
                 value={form.village}
-                onChange={(village) => setForm((f) => ({ ...f, village }))}
-                onPick={(p) => setForm((f) => ({ ...f, village: p.village, taluk: p.taluk, district: p.district }))}
+                onChange={set('village')}
+                onPick={(p) => {
+                  setForm((f) => ({ ...f, village: p.village, taluk: p.taluk, district: p.district }));
+                  clear('village');
+                  clear('taluk');
+                  clear('district');
+                }}
+                invalid={!!errors.village}
               />
+              <FieldError message={errors.village} />
 
               <View style={styles.row}>
                 <View style={{ flex: 1 }}>
                   <Label text="Taluk" required />
                   <TextInput
                     value={form.taluk}
-                    onChangeText={set('taluk')}
+                    onChangeText={(v) => set('taluk')(asShortText(v))}
+                    maxLength={LIMITS.shortText}
                     placeholder="Taluk"
                     placeholderTextColor={theme.textSecondary}
-                    style={inputStyle}
+                    style={[inputStyle, errors.taluk && styles.inputError]}
                   />
+                  <FieldError message={errors.taluk} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Label text="District" required />
                   <TextInput
                     value={form.district}
-                    onChangeText={set('district')}
+                    onChangeText={(v) => set('district')(asShortText(v))}
+                    maxLength={LIMITS.shortText}
                     placeholder="District"
                     placeholderTextColor={theme.textSecondary}
-                    style={inputStyle}
+                    style={[inputStyle, errors.district && styles.inputError]}
                   />
+                  <FieldError message={errors.district} />
                 </View>
               </View>
 
-              <Pressable onPress={save} disabled={saving || !valid} style={[styles.saveBtn, { opacity: saving || !valid ? 0.5 : 1 }]}>
+              <Pressable onPress={save} disabled={saving} style={[styles.saveBtn, { opacity: saving ? 0.5 : 1 }]}>
                 {saving ? (
                   <ActivityIndicator color="#fff" />
                 ) : (
@@ -297,10 +332,13 @@ function VillageInput({
   value,
   onChange,
   onPick,
+  invalid = false,
 }: {
   value: string;
   onChange: (v: string) => void;
   onPick: (p: MeetupPlace) => void;
+  /** Outline the box in red - the message itself is shown by the parent. */
+  invalid?: boolean;
 }) {
   const theme = useTheme();
   const [hits, setHits] = useState<MeetupPlace[]>([]);
@@ -333,14 +371,15 @@ function VillageInput({
 
   return (
     <View>
-      <View style={[styles.villageBox, { backgroundColor: theme.backgroundElement }]}>
+      <View style={[styles.villageBox, { backgroundColor: theme.backgroundElement }, invalid && styles.inputError]}>
         <Ionicons name="location-outline" size={18} color={theme.textSecondary} />
         <TextInput
           value={value}
           onChangeText={(v) => {
-            onChange(v);
+            onChange(asShortText(v));
             setOpen(true);
           }}
+          maxLength={LIMITS.shortText}
           onFocus={() => setOpen(true)}
           placeholder="Type the village name"
           placeholderTextColor={theme.textSecondary}
@@ -454,7 +493,8 @@ const styles = StyleSheet.create({
   body: { paddingHorizontal: Spacing.four, paddingBottom: Spacing.six, paddingTop: Spacing.two },
   label: { marginTop: Spacing.three, marginBottom: Spacing.one },
   hint: { marginTop: Spacing.four, textAlign: 'center' },
-  error: { color: Brand.danger, marginTop: 4, fontSize: 12 },
+  /** A field with something wrong in it: red outline to match the message under it. */
+  inputError: { borderWidth: 1, borderColor: Brand.danger },
   row: { flexDirection: 'row', gap: Spacing.three },
   input: { borderRadius: Spacing.three, paddingHorizontal: Spacing.three, paddingVertical: Spacing.three, fontSize: 15 },
   pickBtn: {

@@ -953,6 +953,9 @@ export type DailyReport = {
   foodExpense?: number;
   /** ₹ in hand at the end of the day; null on reports filed before it was asked. */
   cashInHand?: number | null;
+  /** Stock held at the end of the day (products and quantities) and its photos; empty on older reports. */
+  stockInHand?: string;
+  stockPhotos?: string[];
 
   meterStart?: number;
   meterEnd?: number;
@@ -1464,15 +1467,19 @@ export const api = {
     foodExpense?: number;
     /** Required from this release: ₹ in hand at the end of the day. */
     cashInHand?: number;
+    /** Required: the stock held at the end of the day - products and quantities. */
+    stockInHand?: string;
     meterStart?: number;
     meterEnd?: number;
     /** Optional bill photos. */
     foodBills?: { uri: string; name: string; type: string }[];
     expenseBills?: { uri: string; name: string; type: string }[];
+    /** Required: at least one photo of the stock in hand. */
+    stockPhotos?: { uri: string; name: string; type: string }[];
   }): Promise<DailyReport> => {
-    const { foodBills = [], expenseBills = [], ...fields } = body;
+    const { foodBills = [], expenseBills = [], stockPhotos = [], ...fields } = body;
     // No photos: plain JSON, as before.
-    if (!foodBills.length && !expenseBills.length) {
+    if (!foodBills.length && !expenseBills.length && !stockPhotos.length) {
       return request<DailyReport>('/api/daily-reports', { method: 'POST', body: JSON.stringify(fields) });
     }
     const form = new FormData();
@@ -1481,6 +1488,7 @@ export const api = {
     });
     foodBills.forEach((p) => form.append('foodBills', p as any));
     expenseBills.forEach((p) => form.append('expenseBills', p as any));
+    stockPhotos.forEach((p) => form.append('stockPhotos', p as any));
     const res = await fetch(`${BASE_URL}/api/daily-reports`, { method: 'POST', body: form, headers: authHeaders() });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error((data as any)?.message || 'Could not submit report.');
