@@ -35,6 +35,8 @@ import { useFieldErrors } from '@/hooks/use-field-errors';
 import { confirmAction } from '@/lib/confirm';
 import { PHOTO_CREDITS } from '@/constants/photos';
 import { appVersion, lastUpdatedDate, versionWithDate } from '@/lib/app-version';
+import { currentFix } from '@/lib/location-fix';
+import type { GeoPoint } from '@/lib/api';
 
 const GREEN = Brand.primary;
 
@@ -170,6 +172,9 @@ export default function ProfileScreen() {
   const [editName, setEditName] = useState('');
   const [editMobile, setEditMobile] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
+  // Location is never typed: it is read from the phone's GPS when tapped.
+  const [editLocation, setEditLocation] = useState<GeoPoint | null>(null);
+  const [locating, setLocating] = useState(false);
 
   const { errors: editErrors, check: checkEdit, clear: clearEdit, setErrors: setEditErrors } =
     useFieldErrors<'name' | 'mobile'>();
@@ -177,8 +182,28 @@ export default function ProfileScreen() {
   const openEdit = () => {
     setEditName(user?.name ?? '');
     setEditMobile(user?.mobile ?? '');
+    const loc = user?.location;
+    setEditLocation(
+      loc?.latitude != null && loc?.longitude != null
+        ? { latitude: loc.latitude, longitude: loc.longitude }
+        : null
+    );
     setEditErrors({});
     setEditOpen(true);
+  };
+
+  /** Replace the location with where the phone is right now. */
+  const takeLiveLocation = async () => {
+    if (locating) return;
+    setLocating(true);
+    try {
+      const fix = await currentFix({ required: true });
+      if (fix) setEditLocation(fix);
+    } catch (e: any) {
+      Alert.alert('Could not get location', e?.message || 'Please try again in a moment.');
+    } finally {
+      setLocating(false);
+    }
   };
 
   const saveEdit = async () => {
@@ -190,11 +215,17 @@ export default function ProfileScreen() {
       mobile: mobile === user.mobile ? null : mobileError(mobile),
     });
     if (!ok) return;
+    // Only sent when a new fix was taken, so saving a name never moves the pin.
+    const locationChanged =
+      editLocation != null &&
+      (editLocation.latitude !== user.location?.latitude ||
+        editLocation.longitude !== user.location?.longitude);
     setSavingEdit(true);
     try {
       const updated = await api.updateProfile(user._id, {
         name: editName.trim(),
         ...(mobile !== user.mobile ? { mobile } : {}),
+        ...(locationChanged ? { location: editLocation } : {}),
       });
       await updateUser(updated);
       setEditOpen(false);
@@ -430,9 +461,43 @@ export default function ProfileScreen() {
                 This is your login — sign in with the new number next time.
               </ThemedText>
 
+              <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: Spacing.three }}>
+                Location
+              </ThemedText>
+              <Pressable
+                onPress={takeLiveLocation}
+                disabled={locating}
+                accessibilityRole="button"
+                accessibilityLabel="Use my current location"
+                style={({ pressed }) => [
+                  styles.input,
+                  styles.locationField,
+                  { backgroundColor: theme.backgroundElement },
+                  pressed && { opacity: 0.7 },
+                ]}>
+                <Ionicons name="location" size={18} color={GREEN} />
+                <ThemedText
+                  style={{ flex: 1, fontSize: 16, color: editLocation ? theme.text : theme.textSecondary }}
+                  numberOfLines={1}>
+                  {locating
+                    ? 'Getting your location…'
+                    : editLocation
+                      ? `${editLocation.latitude.toFixed(6)}, ${editLocation.longitude.toFixed(6)}`
+                      : 'Tap to use current location'}
+                </ThemedText>
+                {locating ? (
+                  <ActivityIndicator size="small" color={GREEN} />
+                ) : (
+                  <Ionicons name="locate" size={18} color={GREEN} />
+                )}
+              </Pressable>
+              <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: Spacing.two }}>
+                Tap to set it to where you are standing now.
+              </ThemedText>
+
               <Pressable
                 onPress={saveEdit}
-                disabled={savingEdit}
+                disabled={savingEdit || locating}
                 style={[styles.editSaveBtn, { opacity: savingEdit ? 0.6 : 1 }]}>
                 {savingEdit ? (
                   <ActivityIndicator color="#fff" />
@@ -598,6 +663,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     marginTop: Spacing.one,
   },
+  locationField: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two },
   modalActions: { flexDirection: 'row', gap: Spacing.two, marginTop: Spacing.four },
   modalCancel: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: Spacing.three },
   modalSave: {
