@@ -484,6 +484,14 @@ export default function StockLedgerScreen() {
                                   </>
                                 ) : (
                                   <>
+                                    {e.warehouse ? (
+                                      <View style={styles.meta}>
+                                        <Ionicons name="storefront-outline" size={12} color={theme.textSecondary} />
+                                        <ThemedText type="small" themeColor="textSecondary" style={styles.metaText} numberOfLines={1}>
+                                          {e.kind === 'return' ? 'Returned to' : 'From'} {e.warehouse} warehouse
+                                        </ThemedText>
+                                      </View>
+                                    ) : null}
                                     {e.note ? (
                                       <View style={styles.meta}>
                                         <Ionicons name="chatbubble-ellipses-outline" size={12} color={theme.textSecondary} />

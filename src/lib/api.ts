@@ -776,6 +776,8 @@ export type StockLedgerEntry = {
   /** Office entries: the admin's mobile, and their name. */
   by?: string;
   byName?: string;
+  /** Allocations and returns: the warehouse it came from or went back to. Absent on an older server. */
+  warehouse?: string;
   /** Sales: who bought, the bill, the price and what this line came to. */
   buyer?: string;
   buyerKind?: 'farmer' | 'fpo';

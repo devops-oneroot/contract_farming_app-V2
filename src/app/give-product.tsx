@@ -431,15 +431,28 @@ export default function GiveProductScreen() {
   // Products for the chosen crop plus the general ones, narrowed by the search
   // box. Mirrors the backend's `?crop=` filter, done here so switching crop or
   // typing costs no request.
+  /**
+   * The sizes this agent can actually hand over. Once their stock is counted,
+   * only what the office allocated to them and they still hold - nothing they
+   * would be refused at the end. Until then (stock never allocated to them),
+   * every size, as before.
+   */
+  const sellable = useMemo(
+    () => (stockHeld ? offers.filter((o) => (stockHeld.get(o._id) ?? 0) > 0) : offers),
+    [offers, stockHeld]
+  );
+
   const shown = useMemo(() => {
     const name = crop?.name.toLowerCase();
     const q = query.trim().toLowerCase();
+    const held = stockHeld ? new Set(sellable.map((o) => o.productId)) : null;
     return products.filter((p) => {
+      if (held && !held.has(p._id)) return false;
       if (name && p.crops?.length && !p.crops.some((c) => c.toLowerCase() === name)) return false;
       if (q && !`${p.name} ${p.description}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [products, crop, query]);
+  }, [products, crop, query, stockHeld, sellable]);
 
   /**
    * What this farmer has already been given, newest first, one entry per
@@ -1011,7 +1024,11 @@ export default function GiveProductScreen() {
 
                 {shown.length === 0 ? (
                   <ThemedText type="small" themeColor="textSecondary" style={{ marginTop: Spacing.four }}>
-                    {query ? `No products match “${query}”.` : 'No products available for this crop.'}
+                    {query
+                      ? `No products match “${query}”.`
+                      : stockHeld
+                        ? 'No stock in your hand for this crop. Ask the stock in-charge to allocate products to you.'
+                        : 'No products available for this crop.'}
                   </ThemedText>
                 ) : (
                   <View style={styles.grid}>
@@ -1028,7 +1045,7 @@ export default function GiveProductScreen() {
                        * where every size has its own ADD — the card never
                        * guesses which size was meant.
                        */
-                      const rows = offers.filter((o) => o.productId === p._id);
+                      const rows = sellable.filter((o) => o.productId === p._id);
                       const single = rows[0];
                       if (!single) return null;
                       const multi = rows.length > 1;
@@ -1151,7 +1168,7 @@ export default function GiveProductScreen() {
                       {detailFor
                         ? (() => {
                             const p = detailFor;
-                            const rows = offers.filter((o) => o.productId === p._id);
+                            const rows = sellable.filter((o) => o.productId === p._id);
                             const heldQty = rows.reduce((s, o) => s + (cart[o._id]?.qty ?? 0), 0);
                             return (
                               <>
