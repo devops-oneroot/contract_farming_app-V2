@@ -35,7 +35,25 @@ export const LIMITS = {
 /** An Indian mobile: exactly ten digits, starting with 6, 7, 8 or 9. */
 export const MOBILE_RE = /^[6-9]\d{9}$/;
 
-export const isValidMobile = (v: string) => MOBILE_RE.test(digitsOf(v));
+const RUN_UP = '01234567890123456789';
+const RUN_DOWN = '98765432109876543210';
+
+/**
+ * What makes digits a made-up number rather than a real mobile, or null.
+ * The server applies the same rules (backend src/utils/mobile.js).
+ *  - more than three 0s in a row (6000000000, 9800001234) - flagged while typing
+ *  - the same digit ten times (9999999999)
+ *  - a plain run up or down (6789012345, 9876543210)
+ */
+function fakeMobile(d: string): string | null {
+  if (/0{4,}/.test(d)) return 'cannot have more than three 0s in a row';
+  if (d.length !== MOBILE_DIGITS) return null;
+  if (/^(\d)\1{9}$/.test(d)) return 'cannot be the same digit ten times';
+  if (RUN_UP.includes(d) || RUN_DOWN.includes(d)) return 'cannot be a run of digits like 9876543210';
+  return null;
+}
+
+export const isValidMobile = (v: string) => MOBILE_RE.test(digitsOf(v)) && !fakeMobile(digitsOf(v));
 
 /**
  * Why a mobile number is not acceptable, or null when it is.
@@ -48,6 +66,8 @@ export function mobileError(v: string, opts: { required?: boolean; label?: strin
   if (!d) return required ? `Enter the ${label}.` : null;
   if (!/^[6-9]/.test(d)) return `The ${label} must start with 6, 7, 8 or 9.`;
   if (d.length !== MOBILE_DIGITS) return `The ${label} must be exactly ${MOBILE_DIGITS} digits (${d.length} entered).`;
+  const fake = fakeMobile(d);
+  if (fake) return `The ${label} ${fake}.`;
   return null;
 }
 
@@ -60,6 +80,8 @@ export function mobileHint(v: string, blurred = false): string | null {
   const d = digitsOf(v);
   if (!d) return null;
   if (!/^[6-9]/.test(d)) return 'Must start with 6, 7, 8 or 9.';
+  const fake = fakeMobile(d);
+  if (fake) return `${fake[0].toUpperCase()}${fake.slice(1)}.`;
   if (blurred && d.length < MOBILE_DIGITS) return `Must be ${MOBILE_DIGITS} digits (${d.length} entered).`;
   return null;
 }

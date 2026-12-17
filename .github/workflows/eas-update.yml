@@ -26,7 +26,7 @@ jobs:
       # .env is gitignored, so it is not here. Without this the update would be
       # bundled against the localhost fallback and every phone would lose the
       # backend. Override with a repository variable of the same name.
-      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://contract-farming-backend-v2-lra6.onrender.com' }}
+      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://cfservice.oneroot.farm' }}
     steps:
       - name: Check for EXPO_TOKEN
         env:

@@ -246,9 +246,9 @@ export default function EditFarmerScreen() {
     const nextMobile = mobile.trim();
     const checks: Record<string, string | null> = {
       name: nameError(nextName, { label: "farmer's name" }),
-      // A number saved before the 10-digit rule is left alone until it is edited;
-      // a changed number must be a valid Indian mobile.
-      mobile: nextMobile === (farmer.mobile ?? '') ? null : mobileError(nextMobile),
+      // Always, the saved number included: a farmer saved with 9000000017 has
+      // it corrected before anything else saves (the server refuses too).
+      mobile: mobileError(nextMobile),
     };
     for (const [key, label] of [
       ['village', 'village'],
@@ -490,7 +490,8 @@ export default function EditFarmerScreen() {
               <FieldError
                 message={
                   errors.mobile ??
-                  (mobile.trim() === (farmer?.mobile ?? '') ? null : mobileHint(mobile, mobileBlurred))
+                  // Shown as soon as the screen opens when the saved number is not valid.
+                  mobileHint(mobile, mobileBlurred || mobile.trim() === (farmer?.mobile ?? ''))
                 }
               />
               {mobile.trim() !== (farmer?.mobile ?? '') ? (

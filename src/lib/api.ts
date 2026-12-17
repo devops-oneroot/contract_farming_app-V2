@@ -6,7 +6,7 @@ import { Platform } from 'react-native';
  * bundle - an OTA published without it once fell back to localhost and every
  * phone lost the server.
  */
-export const LIVE_API_URL = 'https://contract-farming-backend-v2-lra6.onrender.com';
+export const LIVE_API_URL = 'https://cfservice.oneroot.farm';
 
 /**
  * In dev, "localhost" means the phone itself, not the computer running the
