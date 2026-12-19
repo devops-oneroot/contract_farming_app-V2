@@ -62,11 +62,14 @@ function currentStage(pop: PackageOfPractices | undefined, dayN: number | null) 
   if (dayN == null) return 'Planting date not set';
   if (dayN < 1) return 'Not planted yet';
   if (dayN > pop.durationDays) return 'Cycle complete';
-  let cur = pop.steps[0];
-  for (const s of pop.steps) {
-    if (s.day[0] <= dayN) cur = s;
+  // A crop's practices can be saved from the dashboard before any steps are added.
+  const steps = pop.steps ?? [];
+  if (!steps.length) return 'No schedule yet';
+  let cur = steps[0];
+  for (const s of steps) {
+    if (s.day?.[0] <= dayN) cur = s;
   }
-  return cur.operation;
+  return cur.operation || '—';
 }
 
 export default function FarmerScreen() {
